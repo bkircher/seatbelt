@@ -16,5 +16,3 @@ allow:
   write:
     - ~/texmf
     - ~/src/awesome-cv
-  env:
-    - PI_WEB_SEARCH_DIAGNOSTICS
