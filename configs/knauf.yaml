@@ -4,7 +4,6 @@ profiles:
    - no-azure-cli.sb
    - no-kubectl.sb
    - project.sb
-   - knauf.sb
    - tools/ssh.sb
    - tools/git.sb
    - tools/open.sb
@@ -26,6 +25,8 @@ profiles:
 allow:
   read:
     - ~/src/datadog-labs/agent-skills
+  write:
+    - ~/src/Knauf-Group
   env:
     - ATLASSIAN_API_TOKEN
     - ATLASSIAN_EMAIL
