@@ -131,10 +131,6 @@ fn load_config_source(
     config_arg: Option<PathBuf>,
     profile_arg: Option<PathBuf>,
 ) -> Result<ConfigSource> {
-    if config_arg.is_some() && profile_arg.is_some() {
-        bail!("--profile cannot be used together with --config");
-    }
-
     if let Some(profile) = profile_arg {
         let profile = canonicalize_existing_file(&profile, "sandbox profile not found")?;
         return Ok(ConfigSource::Profile(profile));
@@ -292,23 +288,6 @@ allow:
     }
 
     #[test]
-    fn rejects_config_and_profile_together() {
-        let result = load_invocation_config(
-            Path::new("/Users/alice"),
-            Some(PathBuf::from("acme")),
-            Some(PathBuf::from("raw.sb")),
-            vec![],
-            vec![],
-            vec![],
-        );
-
-        assert_eq!(
-            result.err().map(|error| error.to_string()),
-            Some("--profile cannot be used together with --config".to_owned())
-        );
-    }
-
-    #[test]
     fn load_invocation_config_combines_config_and_cli_allow_read_paths() {
         let temp = temp_dir();
         let home = temp.path().join("home");
@@ -437,22 +416,6 @@ allow:
             &invocation.profile,
             &format!("(subpath \"{}\")", expected_cli_write_file.display())
         ));
-    }
-
-    #[test]
-    fn load_profile_rejects_config_and_profile_together() {
-        let result = load_profile(
-            Path::new("/Users/alice"),
-            Some(PathBuf::from("acme")),
-            Some(PathBuf::from("raw.sb")),
-            vec![],
-            vec![],
-        );
-
-        assert_eq!(
-            result.err().map(|error| error.to_string()),
-            Some("--profile cannot be used together with --config".to_owned())
-        );
     }
 
     #[test]

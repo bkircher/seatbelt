@@ -35,6 +35,7 @@ pub(crate) struct Cli {
 
     #[arg(
         long,
+        conflicts_with = "profile",
         value_name = "NAME_OR_PATH",
         help = "Use a YAML config by name or path"
     )]
@@ -144,6 +145,25 @@ mod tests {
         assert_eq!(
             actual.allow_write,
             vec![PathBuf::from("dist"), PathBuf::from("/opt/output")]
+        );
+    }
+
+    #[test]
+    fn rejects_config_and_profile_together() {
+        let args = [
+            "seatbelt",
+            "--config",
+            "acme",
+            "--profile",
+            "raw.sb",
+            "print-profile",
+        ];
+
+        let result = Cli::try_parse_from(args);
+
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(clap::error::ErrorKind::ArgumentConflict)
         );
     }
 
