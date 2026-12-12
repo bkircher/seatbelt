@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
@@ -15,7 +15,7 @@ impl EnvName {
 impl TryFrom<String> for EnvName {
     type Error = InvalidEnvName;
 
-    fn try_from(name: String) -> std::result::Result<Self, Self::Error> {
+    fn try_from(name: String) -> Result<Self, Self::Error> {
         if is_valid_env_name(&name) {
             Ok(Self(name))
         } else {
@@ -27,13 +27,13 @@ impl TryFrom<String> for EnvName {
 impl FromStr for EnvName {
     type Err = InvalidEnvName;
 
-    fn from_str(name: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
         Self::try_from(name.to_owned())
     }
 }
 
 impl<'de> Deserialize<'de> for EnvName {
-    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -42,8 +42,8 @@ impl<'de> Deserialize<'de> for EnvName {
     }
 }
 
-impl std::fmt::Display for EnvName {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for EnvName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
     }
 }
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_environment_variable_names_during_deserialization() {
-        let result: std::result::Result<Vec<EnvName>, _> = yaml_serde::from_str("- 1TOKEN\n");
+        let result: Result<Vec<EnvName>, _> = yaml_serde::from_str("- 1TOKEN\n");
 
         assert!(
             result.err().map(|error| error.to_string()).is_some_and(
