@@ -20,10 +20,13 @@ use crate::{
 const REQUIRED_TMPDIR_PREFIX: &str = "/private/var/folders";
 
 pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
-    let home = required_env_path("HOME")?;
-
     match cli.command {
         cli::Command::PrintProfile => {
+            if !cli.allow_env.is_empty() {
+                bail!("--allow-env cannot be used with print-profile");
+            }
+
+            let home = required_env_path("HOME")?;
             let profile = load_profile(
                 &home,
                 cli.config,
@@ -34,6 +37,7 @@ pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
             print_profile(&profile).wrap_err("print-profile command failed")
         }
         cli::Command::Run(run_args) => {
+            let home = required_env_path("HOME")?;
             let invocation = load_invocation_config(
                 &home,
                 cli.config,
@@ -177,6 +181,25 @@ mod tests {
         assert_eq!(
             result.err().map(|error| error.to_string()),
             Some("TMPDIR must resolve under /private/var/folders: /private/tmp".to_owned())
+        );
+    }
+
+    #[test]
+    fn run_cli_rejects_allow_env_for_print_profile() {
+        let cli = cli::Cli {
+            allow_env: vec![env_name("TOKEN")],
+            allow_read: vec![],
+            allow_write: vec![],
+            config: None,
+            profile: None,
+            command: cli::Command::PrintProfile,
+        };
+
+        let result = run_cli(cli);
+
+        assert_eq!(
+            result.err().map(|error| error.to_string()),
+            Some("--allow-env cannot be used with print-profile".to_owned())
         );
     }
 }

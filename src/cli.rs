@@ -1,6 +1,6 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{env, ffi::OsString, path::PathBuf};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 
 use crate::env_name::EnvName;
 
@@ -78,13 +78,37 @@ pub(crate) struct RunArgs {
     pub(crate) command: Vec<OsString>,
 }
 
+pub(crate) fn parse() -> Cli {
+    try_parse_from(env::args_os()).unwrap_or_else(|error| error.exit())
+}
+
+fn try_parse_from<I, T>(args: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = Cli::try_parse_from(args)?;
+    match cli.command {
+        Command::PrintProfile if !cli.allow_env.is_empty() => {
+            return Err(Cli::command().error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "the argument '--allow-env <NAME>' cannot be used with 'print-profile'",
+            ));
+        }
+        Command::PrintProfile | Command::Run(_) => {}
+    }
+
+    Ok(cli)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::must;
 
     #[test]
     fn parses_repeated_allow_env_options() {
-        let actual = Cli::parse_from([
+        let actual = must(try_parse_from([
             "seatbelt",
             "--allow-env",
             "TOKEN",
@@ -92,7 +116,7 @@ mod tests {
             "_TOKEN_1",
             "run",
             "true",
-        ]);
+        ]));
 
         let actual_names = actual
             .allow_env
@@ -104,7 +128,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_allow_env_options() {
-        let result = Cli::try_parse_from(["seatbelt", "--allow-env", "1TOKEN", "run", "true"]);
+        let result = try_parse_from(["seatbelt", "--allow-env", "1TOKEN", "run", "true"]);
 
         assert_eq!(
             result.err().map(|error| error.kind()),
@@ -114,7 +138,7 @@ mod tests {
 
     #[test]
     fn parses_repeated_allow_read_options() {
-        let actual = Cli::parse_from([
+        let actual = must(try_parse_from([
             "seatbelt",
             "--allow-read",
             "docs",
@@ -122,7 +146,7 @@ mod tests {
             "/opt/shared",
             "run",
             "true",
-        ]);
+        ]));
 
         assert_eq!(
             actual.allow_read,
@@ -132,7 +156,7 @@ mod tests {
 
     #[test]
     fn parses_repeated_allow_write_options() {
-        let actual = Cli::parse_from([
+        let actual = must(try_parse_from([
             "seatbelt",
             "--allow-write",
             "dist",
@@ -140,7 +164,7 @@ mod tests {
             "/opt/output",
             "run",
             "true",
-        ]);
+        ]));
 
         assert_eq!(
             actual.allow_write,
@@ -159,7 +183,7 @@ mod tests {
             "print-profile",
         ];
 
-        let result = Cli::try_parse_from(args);
+        let result = try_parse_from(args);
 
         assert_eq!(
             result.err().map(|error| error.kind()),
@@ -169,7 +193,7 @@ mod tests {
 
     #[test]
     fn parses_dry_run_on_run_subcommand() {
-        let actual = Cli::parse_from(["seatbelt", "run", "--dry-run", "true"]);
+        let actual = must(try_parse_from(["seatbelt", "run", "--dry-run", "true"]));
 
         assert_eq!(
             actual.command,
@@ -182,11 +206,47 @@ mod tests {
 
     #[test]
     fn rejects_dry_run_on_print_profile_command() {
-        let result = Cli::try_parse_from(["seatbelt", "--dry-run", "print-profile"]);
+        let result = try_parse_from(["seatbelt", "--dry-run", "print-profile"]);
 
         assert_eq!(
             result.err().map(|error| error.kind()),
             Some(clap::error::ErrorKind::UnknownArgument)
         );
+    }
+
+    #[test]
+    fn rejects_allow_env_on_print_profile_command() {
+        let result = try_parse_from(["seatbelt", "--allow-env", "TOKEN", "print-profile"]);
+
+        let error = result.err();
+        assert_eq!(
+            error.as_ref().map(clap::Error::kind),
+            Some(clap::error::ErrorKind::ArgumentConflict)
+        );
+        assert!(error.is_some_and(|error| {
+            error
+                .to_string()
+                .contains("the argument '--allow-env <NAME>' cannot be used with 'print-profile'")
+        }));
+    }
+
+    #[test]
+    fn parses_print_profile_with_config_and_allow_paths() {
+        let actual = must(try_parse_from([
+            "seatbelt",
+            "--config",
+            "acme",
+            "--allow-read",
+            "docs",
+            "--allow-write",
+            "dist",
+            "print-profile",
+        ]));
+
+        assert_eq!(actual.allow_env, Vec::<EnvName>::new());
+        assert_eq!(actual.config, Some(PathBuf::from("acme")));
+        assert_eq!(actual.allow_read, vec![PathBuf::from("docs")]);
+        assert_eq!(actual.allow_write, vec![PathBuf::from("dist")]);
+        assert_eq!(actual.command, Command::PrintProfile);
     }
 }
