@@ -132,7 +132,7 @@ fn required_env_path(name: &str) -> Result<PathBuf> {
         .ok_or_else(|| eyre!("required environment variable is not set: {name}"))
 }
 
-fn validate_tmpdir(path: &Path) -> Result<()> {
+fn validate_tmpdir(path: &CanonicalPathBuf) -> Result<()> {
     if !path.starts_with(REQUIRED_TMPDIR_PREFIX) {
         bail!(
             "TMPDIR must resolve under {REQUIRED_TMPDIR_PREFIX}: {}",
@@ -170,10 +170,11 @@ fn git_root(project_dir: &Path) -> Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::*;
 
     #[test]
     fn accepts_system_per_user_tmpdir() {
-        let result = validate_tmpdir(Path::new(
+        let result = validate_tmpdir(&canonical_path(
             "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T",
         ));
 
@@ -182,7 +183,7 @@ mod tests {
 
     #[test]
     fn rejects_global_tmpdir() {
-        let result = validate_tmpdir(Path::new("/private/tmp"));
+        let result = validate_tmpdir(&canonical_path("/private/tmp"));
 
         assert_eq!(
             result.err().map(|error| error.to_string()),

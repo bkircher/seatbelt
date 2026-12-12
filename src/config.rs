@@ -9,7 +9,7 @@ use serde::Deserialize;
 use crate::{
     allow_paths::{AllowAccess, ResolvedAllowPath, resolve_allow_paths},
     env_name::EnvName,
-    paths::canonicalize_existing_file,
+    paths::CanonicalPathBuf,
     profile::{SandboxProfile, append_allow_paths, compose_import_profile, compose_profile},
 };
 
@@ -48,7 +48,7 @@ pub(crate) struct InvocationConfig {
 }
 
 enum ConfigSource {
-    Profile(PathBuf),
+    Profile(CanonicalPathBuf),
     Config(SeatbeltConfig),
 }
 
@@ -132,13 +132,13 @@ fn load_config_source(
     profile_arg: Option<PathBuf>,
 ) -> Result<ConfigSource> {
     if let Some(profile) = profile_arg {
-        let profile = canonicalize_existing_file(&profile, "sandbox profile not found")?;
+        let profile = CanonicalPathBuf::existing_file(&profile, "sandbox profile not found")?;
         return Ok(ConfigSource::Profile(profile));
     }
 
     let config_path = match config_arg {
         Some(config_arg) => resolve_config_path(home, &config_arg)?,
-        None => canonicalize_existing_file(
+        None => CanonicalPathBuf::existing_file(
             &home.join(DEFAULT_CONFIG_SUFFIX),
             "default config file not found",
         )?,
@@ -158,7 +158,7 @@ fn merge_and_resolve_allow_paths(
 }
 
 fn build_raw_profile(
-    profile: PathBuf,
+    profile: CanonicalPathBuf,
     allow_read_paths: &[ResolvedAllowPath],
     allow_write_paths: &[ResolvedAllowPath],
 ) -> Result<SandboxProfile> {
@@ -186,9 +186,9 @@ fn build_config_profile(
     Ok(SandboxProfile::Text(profile_text))
 }
 
-fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<PathBuf> {
+fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<CanonicalPathBuf> {
     if config_arg.is_file() {
-        return fs::canonicalize(config_arg)
+        return CanonicalPathBuf::new(config_arg)
             .wrap_err_with(|| format!("failed to resolve config path: {}", config_arg.display()));
     }
 
@@ -200,7 +200,7 @@ fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<PathBuf> {
     let candidates = config_path_candidates(&config_dir, config_arg);
     for candidate in &candidates {
         if candidate.is_file() {
-            return fs::canonicalize(candidate).wrap_err_with(|| {
+            return CanonicalPathBuf::new(candidate).wrap_err_with(|| {
                 format!("failed to resolve config path: {}", candidate.display())
             });
         }
@@ -434,7 +434,7 @@ allow:
 
         assert!(matches!(
             profile,
-            SandboxProfile::File(actual) if actual.as_path() == &*expected
+            SandboxProfile::File(actual) if actual == expected
         ));
     }
 

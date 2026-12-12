@@ -7,11 +7,11 @@ use eyre::{Context, Result, bail};
 
 use crate::{
     allow_paths::{AllowAccess, ResolvedAllowPath},
-    paths::canonicalize_existing_file,
+    paths::CanonicalPathBuf,
 };
 
 pub(crate) enum SandboxProfile {
-    File(PathBuf),
+    File(CanonicalPathBuf),
     Text(String),
 }
 
@@ -29,7 +29,7 @@ pub(crate) fn compose_profile(profile_root: &Path, profiles: &[PathBuf]) -> Resu
 }
 
 pub(crate) fn compose_import_profile(
-    imports: &[PathBuf],
+    imports: &[CanonicalPathBuf],
     allow_read_paths: &[ResolvedAllowPath],
     allow_write_paths: &[ResolvedAllowPath],
 ) -> Result<String> {
@@ -76,7 +76,10 @@ pub(crate) fn append_allow_paths(
     Ok(())
 }
 
-fn resolve_profile_fragment(profile_root: &Path, profile_fragment: &Path) -> Result<PathBuf> {
+fn resolve_profile_fragment(
+    profile_root: &Path,
+    profile_fragment: &Path,
+) -> Result<CanonicalPathBuf> {
     if profile_fragment.is_absolute() {
         bail!(
             "profile entries must be relative to {}: {}",
@@ -85,7 +88,7 @@ fn resolve_profile_fragment(profile_root: &Path, profile_fragment: &Path) -> Res
         );
     }
 
-    canonicalize_existing_file(
+    CanonicalPathBuf::existing_file(
         &profile_root.join(profile_fragment),
         "profile fragment not found",
     )
@@ -145,7 +148,7 @@ mod tests {
     #[test]
     fn compose_import_profile_appends_allow_read_paths() {
         let actual = must(compose_import_profile(
-            &[PathBuf::from("/profiles/raw.sb")],
+            &[canonical_path("/profiles/raw.sb")],
             &[
                 ResolvedAllowPath::Directory(canonical_path("/Users/alice/docs")),
                 ResolvedAllowPath::File(canonical_path("/Users/alice/.zshrc")),
@@ -163,7 +166,7 @@ mod tests {
     #[test]
     fn compose_import_profile_appends_allow_write_paths() {
         let actual = must(compose_import_profile(
-            &[PathBuf::from("/profiles/raw.sb")],
+            &[canonical_path("/profiles/raw.sb")],
             &[],
             &[
                 ResolvedAllowPath::Directory(canonical_path("/Users/alice/dist")),
@@ -180,7 +183,7 @@ mod tests {
     #[test]
     fn compose_import_profile_escapes_allow_read_paths() {
         let actual = must(compose_import_profile(
-            &[PathBuf::from("/profiles/raw.sb")],
+            &[canonical_path("/profiles/raw.sb")],
             &[ResolvedAllowPath::File(canonical_path(
                 "/Users/alice/quoted\"file",
             ))],

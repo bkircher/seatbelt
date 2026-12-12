@@ -110,10 +110,13 @@ pub(crate) fn resolve_allow_paths(
     Ok(resolved_paths)
 }
 
-pub(crate) fn is_overly_broad_directory(home: &Path, directory: &Path) -> Result<bool> {
+pub(crate) fn is_overly_broad_directory(
+    home: &CanonicalPathBuf,
+    directory: &CanonicalPathBuf,
+) -> Result<bool> {
     Ok(broad_directory_paths(home)?
         .iter()
-        .any(|broad_directory| directory == broad_directory))
+        .any(|broad_directory| directory.as_ref() == broad_directory))
 }
 
 fn broad_directory_paths(home: &Path) -> Result<Vec<PathBuf>> {
@@ -144,7 +147,7 @@ fn broad_directory_paths(home: &Path) -> Result<Vec<PathBuf>> {
 pub(crate) fn project_dir_redundancy_warnings(
     access: AllowAccess,
     paths: &[ResolvedAllowPath],
-    project_dir: &Path,
+    project_dir: &CanonicalPathBuf,
 ) -> Vec<String> {
     let source_label = access.source_label();
 
@@ -182,7 +185,10 @@ mod tests {
         let resolved_src = canonicalized(&src, "failed to resolve src");
         let resolved_project = canonicalized(&project, "failed to resolve project");
 
-        let root_is_broad = must(is_overly_broad_directory(&resolved_home, Path::new("/")));
+        let root_is_broad = must(is_overly_broad_directory(
+            &resolved_home,
+            &canonical_path("/"),
+        ));
         let users_dir_is_broad = must(is_overly_broad_directory(
             &resolved_home,
             &resolved_users_dir,
@@ -312,21 +318,21 @@ mod tests {
 
     #[test]
     fn project_dir_redundancy_warnings_report_read_and_write_paths() {
-        let project_dir = Path::new("/Users/alice/project");
+        let project_dir = canonical_path("/Users/alice/project");
 
         let read_warnings = project_dir_redundancy_warnings(
             AllowAccess::Read,
             &[ResolvedAllowPath::Directory(canonical_path(
                 "/Users/alice/project",
             ))],
-            project_dir,
+            &project_dir,
         );
         let write_warnings = project_dir_redundancy_warnings(
             AllowAccess::Write,
             &[ResolvedAllowPath::File(canonical_path(
                 "/Users/alice/project/output.log",
             ))],
-            project_dir,
+            &project_dir,
         );
 
         assert_eq!(

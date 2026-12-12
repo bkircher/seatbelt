@@ -6,13 +6,21 @@ use std::{
 
 use eyre::{Context, Result, bail};
 
-/// Path resolved through `fs::canonicalize` when constructed.
+/// A physical path without symlinks; encodes the `sandbox-exec` requirement in the type system.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CanonicalPathBuf(PathBuf);
 
 impl CanonicalPathBuf {
     pub(crate) fn new(path: impl AsRef<Path>) -> io::Result<Self> {
         fs::canonicalize(path).map(Self)
+    }
+
+    pub(crate) fn existing_file(path: &Path, context: &str) -> Result<Self> {
+        if !path.is_file() {
+            bail!("{context}: {}", path.display());
+        }
+
+        Self::new(path).wrap_err_with(|| format!("failed to resolve file path: {}", path.display()))
     }
 
     #[cfg(test)]
@@ -47,15 +55,6 @@ pub(crate) fn expand_home_path(home: &Path, path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-pub(crate) fn canonicalize_existing_file(path: &Path, context: &str) -> Result<PathBuf> {
-    if !path.is_file() {
-        bail!("{context}: {}", path.display());
-    }
-
-    fs::canonicalize(path)
-        .wrap_err_with(|| format!("failed to resolve file path: {}", path.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -86,6 +85,44 @@ mod tests {
         assert_eq!(
             result.err().map(|error| error.kind()),
             Some(io::ErrorKind::NotFound)
+        );
+    }
+
+    #[test]
+    fn existing_file_resolves_file_through_non_canonical_parent() {
+        let temp = temp_dir();
+        let nested = temp.path().join("a/b");
+        create_dir_all(&nested);
+        let file = nested.join("profile.sb");
+        write_file(&file, "(version 1)\n");
+        let non_canonical = nested.join("../b/profile.sb");
+        let expected = canonicalized(&file, "failed to resolve expected file");
+
+        let actual = must(CanonicalPathBuf::existing_file(
+            &non_canonical,
+            "profile not found",
+        ));
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn existing_file_rejects_missing_file_and_directory_with_context() {
+        let temp = temp_dir();
+        let missing = temp.path().join("missing.sb");
+        let dir = temp.path().join("dir");
+        create_dir_all(&dir);
+
+        let missing_result = CanonicalPathBuf::existing_file(&missing, "profile not found");
+        let dir_result = CanonicalPathBuf::existing_file(&dir, "profile not found");
+
+        assert_eq!(
+            missing_result.err().map(|error| error.to_string()),
+            Some(format!("profile not found: {}", missing.display()))
+        );
+        assert_eq!(
+            dir_result.err().map(|error| error.to_string()),
+            Some(format!("profile not found: {}", dir.display()))
         );
     }
 }

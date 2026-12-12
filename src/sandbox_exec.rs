@@ -43,7 +43,7 @@ pub(crate) fn build_final_command(
     match sandbox_context.profile {
         SandboxProfile::File(profile) => {
             final_command.push(OsString::from("-f"));
-            final_command.push(OsString::from(profile));
+            final_command.push(OsString::from(profile.as_os_str()));
         }
         SandboxProfile::Text(profile) => {
             final_command.push(OsString::from("-p"));
@@ -134,7 +134,7 @@ pub(crate) fn exec_command(final_command: &[OsString]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
+    use std::{collections::BTreeMap, ffi::OsString};
 
     use super::*;
     use crate::{profile::SandboxProfile, test_support::*};
@@ -160,7 +160,7 @@ mod tests {
     }
 
     fn file_profile() -> SandboxProfile {
-        SandboxProfile::File(PathBuf::from("/profiles/default.sb"))
+        SandboxProfile::File(canonical_path("/profiles/default.sb"))
     }
 
     fn sandbox_context(profile: &SandboxProfile) -> SandboxContext<'_> {
