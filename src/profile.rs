@@ -41,7 +41,7 @@ pub(crate) fn compose_import_profile(
     let mut profile = String::from("(version 1)\n\n");
     for import in imports {
         profile.push_str("(import ");
-        profile.push_str(&sbpl_string_literal(import)?);
+        profile.push_str(&sbpl_path_literal(import)?);
         profile.push_str(")\n");
     }
     append_allow_paths(&mut profile, allow_read_paths, AllowAccess::Read)?;
@@ -65,12 +65,12 @@ fn append_allow_paths(
     profile.push_str(access.sbpl_permissions());
     profile.push('\n');
     for path in allow_paths {
-        let literal = sbpl_string_literal(path.path())?;
+        let literal = sbpl_path_literal(path.path())?;
         profile.push_str("    (literal ");
         profile.push_str(&literal);
         profile.push_str(")\n");
 
-        if matches!(path, ResolvedAllowPath::Directory(_)) {
+        if path.is_directory() {
             profile.push_str("    (subpath ");
             profile.push_str(&literal);
             profile.push_str(")\n");
@@ -99,7 +99,7 @@ fn resolve_profile_fragment(
     )
 }
 
-fn sbpl_string_literal(path: &Path) -> Result<String> {
+fn sbpl_path_literal(path: &CanonicalPathBuf) -> Result<String> {
     let Some(path) = path.to_str() else {
         bail!("profile path is not valid UTF-8: {}", path.display());
     };
@@ -132,7 +132,7 @@ pub(crate) fn print_profile(profile: &SandboxProfile) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{allow_paths::ResolvedAllowPath, test_support::*};
+    use crate::{allow_paths::resolve_allow_paths, test_support::*};
 
     #[test]
     fn rejects_absolute_profile_entries_in_config() {
@@ -152,52 +152,114 @@ mod tests {
 
     #[test]
     fn compose_import_profile_appends_allow_read_paths() {
+        let temp = temp_dir();
+        let home = canonicalized(temp.path(), "failed to resolve home");
+        let docs = home.join("docs");
+        let zshrc = home.join(".zshrc");
+        let shared = home.join("Shared Stuff");
+        create_dir_all(&docs);
+        write_file(&zshrc, "");
+        create_dir_all(&shared);
+        let read_paths = must(resolve_allow_paths(
+            &home,
+            &[docs, zshrc, shared],
+            AllowAccess::Read,
+        ));
+
         let actual = must(compose_import_profile(
             &[canonical_path("/profiles/raw.sb")],
-            &[
-                ResolvedAllowPath::Directory(canonical_path("/Users/alice/docs")),
-                ResolvedAllowPath::File(canonical_path("/Users/alice/.zshrc")),
-                ResolvedAllowPath::Directory(canonical_path("/Volumes/Shared Stuff")),
-            ],
+            &read_paths,
             &[],
         ));
 
         assert_eq!(
             actual,
-            "(version 1)\n\n(import \"/profiles/raw.sb\")\n\n; Additional read-only paths from allow.read/--allow-read\n(allow file-read*\n    (literal \"/Users/alice/docs\")\n    (subpath \"/Users/alice/docs\")\n    (literal \"/Users/alice/.zshrc\")\n    (literal \"/Volumes/Shared Stuff\")\n    (subpath \"/Volumes/Shared Stuff\")\n)\n"
+            format!(
+                r#"(version 1)
+
+(import "/profiles/raw.sb")
+
+; Additional read-only paths from allow.read/--allow-read
+(allow file-read*
+    (literal "{home}/docs")
+    (subpath "{home}/docs")
+    (literal "{home}/.zshrc")
+    (literal "{home}/Shared Stuff")
+    (subpath "{home}/Shared Stuff")
+)
+"#,
+                home = home.display()
+            )
         );
     }
 
     #[test]
     fn compose_import_profile_appends_allow_write_paths() {
+        let temp = temp_dir();
+        let home = canonicalized(temp.path(), "failed to resolve home");
+        let dist = home.join("dist");
+        let output = home.join("output.log");
+        create_dir_all(&dist);
+        write_file(&output, "");
+        let write_paths = must(resolve_allow_paths(
+            &home,
+            &[dist, output],
+            AllowAccess::Write,
+        ));
+
         let actual = must(compose_import_profile(
             &[canonical_path("/profiles/raw.sb")],
             &[],
-            &[
-                ResolvedAllowPath::Directory(canonical_path("/Users/alice/dist")),
-                ResolvedAllowPath::File(canonical_path("/Users/alice/output.log")),
-            ],
+            &write_paths,
         ));
 
         assert_eq!(
             actual,
-            "(version 1)\n\n(import \"/profiles/raw.sb\")\n\n; Additional read/write paths from allow.write/--allow-write\n(allow file-read* file-write*\n    (literal \"/Users/alice/dist\")\n    (subpath \"/Users/alice/dist\")\n    (literal \"/Users/alice/output.log\")\n)\n"
+            format!(
+                r#"(version 1)
+
+(import "/profiles/raw.sb")
+
+; Additional read/write paths from allow.write/--allow-write
+(allow file-read* file-write*
+    (literal "{home}/dist")
+    (subpath "{home}/dist")
+    (literal "{home}/output.log")
+)
+"#,
+                home = home.display()
+            )
         );
     }
 
     #[test]
     fn compose_import_profile_escapes_allow_read_paths() {
+        let temp = temp_dir();
+        let home = canonicalized(temp.path(), "failed to resolve home");
+        let quoted = home.join("quoted\"file");
+        write_file(&quoted, "");
+        let read_paths = must(resolve_allow_paths(&home, &[quoted], AllowAccess::Read));
+
         let actual = must(compose_import_profile(
             &[canonical_path("/profiles/raw.sb")],
-            &[ResolvedAllowPath::File(canonical_path(
-                "/Users/alice/quoted\"file",
-            ))],
+            &read_paths,
             &[],
         ));
 
         assert_eq!(
             actual,
-            "(version 1)\n\n(import \"/profiles/raw.sb\")\n\n; Additional read-only paths from allow.read/--allow-read\n(allow file-read*\n    (literal \"/Users/alice/quoted\\\"file\")\n)\n"
+            format!(
+                r#"(version 1)
+
+(import "/profiles/raw.sb")
+
+; Additional read-only paths from allow.read/--allow-read
+(allow file-read*
+    (literal "{home}/quoted\"file")
+)
+"#,
+                home = home.display()
+            )
         );
     }
 
@@ -214,32 +276,45 @@ mod tests {
     #[test]
     fn compose_profile_resolves_fragments_and_appends_allow_paths() {
         let temp = temp_dir();
-        let profile_root = temp.path().join("profiles");
-        let base = profile_root.join("base.sb");
-        let agent = profile_root.join("agents/pi.sb");
+        let home = canonicalized(temp.path(), "failed to resolve home");
+        let profile_root = home.join("profiles");
+        let zshrc = home.join(".zshrc");
+        let dist = home.join("dist");
         create_dir_all(&profile_root.join("agents"));
-        write_file(&base, "; base\n");
-        write_file(&agent, "; pi\n");
-        let expected_base = canonicalized(&base, "failed to resolve expected base profile");
-        let expected_agent = canonicalized(&agent, "failed to resolve expected agent profile");
+        write_file(profile_root.join("base.sb"), "; base\n");
+        write_file(profile_root.join("agents/pi.sb"), "; pi\n");
+        write_file(&zshrc, "");
+        create_dir_all(&dist);
+        let read_paths = must(resolve_allow_paths(&home, &[zshrc], AllowAccess::Read));
+        let write_paths = must(resolve_allow_paths(&home, &[dist], AllowAccess::Write));
 
         let actual = must(compose_profile(
             &profile_root,
             &[PathBuf::from("base.sb"), PathBuf::from("agents/pi.sb")],
-            &[ResolvedAllowPath::File(canonical_path(
-                "/Users/alice/.zshrc",
-            ))],
-            &[ResolvedAllowPath::Directory(canonical_path(
-                "/Users/alice/dist",
-            ))],
+            &read_paths,
+            &write_paths,
         ));
 
         assert_eq!(
             actual,
             format!(
-                "(version 1)\n\n(import \"{}\")\n(import \"{}\")\n\n; Additional read-only paths from allow.read/--allow-read\n(allow file-read*\n    (literal \"/Users/alice/.zshrc\")\n)\n\n; Additional read/write paths from allow.write/--allow-write\n(allow file-read* file-write*\n    (literal \"/Users/alice/dist\")\n    (subpath \"/Users/alice/dist\")\n)\n",
-                expected_base.display(),
-                expected_agent.display(),
+                r#"(version 1)
+
+(import "{home}/profiles/base.sb")
+(import "{home}/profiles/agents/pi.sb")
+
+; Additional read-only paths from allow.read/--allow-read
+(allow file-read*
+    (literal "{home}/.zshrc")
+)
+
+; Additional read/write paths from allow.write/--allow-write
+(allow file-read* file-write*
+    (literal "{home}/dist")
+    (subpath "{home}/dist")
+)
+"#,
+                home = home.display()
             )
         );
     }

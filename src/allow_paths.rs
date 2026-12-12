@@ -9,17 +9,30 @@ use crate::paths::{CanonicalPathBuf, expand_home_path};
 
 const OVERLY_BROAD_HOME_SUBDIRECTORIES: &[&str] = &["Documents", "src"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ResolvedAllowPath {
-    File(CanonicalPathBuf),
-    Directory(CanonicalPathBuf),
+/// A canonical path that passed the checks for a read or write rule.
+///
+/// [`resolve_allow_paths`] accepts only regular files and directories. It rejects
+/// overly broad directories and records the target type so that only directories
+/// get an SBPL `subpath` rule.
+#[derive(Debug)]
+pub(crate) struct ResolvedAllowPath {
+    path: CanonicalPathBuf,
+    kind: AllowPathKind,
+}
+
+#[derive(Debug)]
+enum AllowPathKind {
+    File,
+    Directory,
 }
 
 impl ResolvedAllowPath {
-    pub(crate) fn path(&self) -> &Path {
-        match self {
-            Self::File(path) | Self::Directory(path) => path,
-        }
+    pub(crate) fn path(&self) -> &CanonicalPathBuf {
+        &self.path
+    }
+
+    pub(crate) fn is_directory(&self) -> bool {
+        matches!(self.kind, AllowPathKind::Directory)
     }
 }
 
@@ -69,7 +82,9 @@ pub(crate) fn resolve_allow_paths(
     }
 
     let option_name = access.option_name();
-    let broad_directories = broad_directory_paths(home)?;
+    let resolved_home = CanonicalPathBuf::new(home)
+        .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
+    let broad_directories = broad_directory_paths(&resolved_home)?;
     let mut resolved_paths = Vec::with_capacity(paths.len());
     for path in paths {
         let expanded_path = expand_home_path(home, path);
@@ -85,26 +100,26 @@ pub(crate) fn resolve_allow_paths(
                 resolved_path.display()
             )
         })?;
-        let allow_path = if metadata.is_file() {
-            ResolvedAllowPath::File(resolved_path)
+        let kind = if metadata.is_file() {
+            AllowPathKind::File
         } else if metadata.is_dir() {
-            if broad_directories
-                .iter()
-                .any(|broad_directory| resolved_path.as_ref() == broad_directory)
-            {
+            if broad_directories.contains(&resolved_path) {
                 bail!(
                     "{option_name} directory is too broad: {}",
                     resolved_path.display()
                 );
             }
-            ResolvedAllowPath::Directory(resolved_path)
+            AllowPathKind::Directory
         } else {
             bail!(
                 "{option_name} path must be a file or directory: {}",
                 resolved_path.display()
             );
         };
-        resolved_paths.push(allow_path);
+        resolved_paths.push(ResolvedAllowPath {
+            path: resolved_path,
+            kind,
+        });
     }
 
     Ok(resolved_paths)
@@ -114,28 +129,21 @@ pub(crate) fn is_overly_broad_directory(
     home: &CanonicalPathBuf,
     directory: &CanonicalPathBuf,
 ) -> Result<bool> {
-    Ok(broad_directory_paths(home)?
-        .iter()
-        .any(|broad_directory| directory.as_ref() == broad_directory))
+    Ok(broad_directory_paths(home)?.contains(directory))
 }
 
-fn broad_directory_paths(home: &Path) -> Result<Vec<PathBuf>> {
-    let resolved_home = fs::canonicalize(home)
-        .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
-    let users_dir = resolved_home
+fn broad_directory_paths(home: &CanonicalPathBuf) -> Result<Vec<CanonicalPathBuf>> {
+    let users_dir = home
         .parent()
-        .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?;
-    let resolved_users_dir = fs::canonicalize(users_dir)
+        .ok_or_else(|| eyre!("resolved HOME has no parent: {}", home.display()))?;
+    let resolved_users_dir = CanonicalPathBuf::new(users_dir)
         .wrap_err_with(|| format!("failed to resolve users directory: {}", users_dir.display()))?;
-    let mut paths = vec![
-        PathBuf::from("/"),
-        resolved_users_dir,
-        resolved_home.clone(),
-    ];
+    let root = CanonicalPathBuf::new("/").wrap_err("failed to resolve root directory: /")?;
+    let mut paths = vec![root, resolved_users_dir, home.clone()];
     for subdirectory in OVERLY_BROAD_HOME_SUBDIRECTORIES {
-        let candidate = resolved_home.join(subdirectory);
+        let candidate = home.join(subdirectory);
         if candidate.is_dir() {
-            paths.push(fs::canonicalize(&candidate).wrap_err_with(|| {
+            paths.push(CanonicalPathBuf::new(&candidate).wrap_err_with(|| {
                 format!("failed to resolve broad directory: {}", candidate.display())
             })?);
         }
@@ -165,7 +173,10 @@ pub(crate) fn project_dir_redundancy_warnings(
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        os::unix::fs::symlink,
+        path::{Path, PathBuf},
+    };
 
     use super::*;
     use crate::test_support::*;
@@ -179,16 +190,14 @@ mod tests {
         let project = src.join("project");
         create_dir_all(&documents);
         create_dir_all(&project);
+        let resolved_root = canonicalized("/", "failed to resolve root directory");
         let resolved_users_dir = canonicalized(temp.path(), "failed to resolve users directory");
         let resolved_home = canonicalized(&home, "failed to resolve home");
         let resolved_documents = canonicalized(&documents, "failed to resolve Documents");
         let resolved_src = canonicalized(&src, "failed to resolve src");
         let resolved_project = canonicalized(&project, "failed to resolve project");
 
-        let root_is_broad = must(is_overly_broad_directory(
-            &resolved_home,
-            &canonical_path("/"),
-        ));
+        let root_is_broad = must(is_overly_broad_directory(&resolved_home, &resolved_root));
         let users_dir_is_broad = must(is_overly_broad_directory(
             &resolved_home,
             &resolved_users_dir,
@@ -207,6 +216,27 @@ mod tests {
         assert!(documents_is_broad);
         assert!(src_is_broad);
         assert!(!project_is_broad);
+    }
+
+    #[test]
+    fn resolve_allow_paths_rejects_an_alias_of_a_symlinked_broad_directory() {
+        let temp = temp_dir();
+        let home = temp.path();
+        let target = home.join("workspace");
+        create_dir_all(&target);
+        must(symlink(&target, home.join("src")));
+        must(symlink(&target, home.join("alias")));
+        let expected = canonicalized(&target, "failed to resolve workspace");
+
+        let result = resolve_allow_paths(home, &[PathBuf::from("~/alias")], AllowAccess::Read);
+
+        assert_eq!(
+            result.err().map(|error| error.to_string()),
+            Some(format!(
+                "--allow-read directory is too broad: {}",
+                expected.display()
+            ))
+        );
     }
 
     #[test]
@@ -318,36 +348,34 @@ mod tests {
 
     #[test]
     fn project_dir_redundancy_warnings_report_read_and_write_paths() {
-        let project_dir = canonical_path("/Users/alice/project");
+        let temp = temp_dir();
+        let home = temp.path();
+        let project = home.join("project");
+        let output = project.join("output.log");
+        create_dir_all(&project);
+        write_file(&output, "");
+        let project_dir = canonicalized(&project, "failed to resolve project");
+        let read_paths = must(resolve_allow_paths(home, &[project], AllowAccess::Read));
+        let write_paths = must(resolve_allow_paths(home, &[output], AllowAccess::Write));
 
-        let read_warnings = project_dir_redundancy_warnings(
-            AllowAccess::Read,
-            &[ResolvedAllowPath::Directory(canonical_path(
-                "/Users/alice/project",
-            ))],
-            &project_dir,
-        );
-        let write_warnings = project_dir_redundancy_warnings(
-            AllowAccess::Write,
-            &[ResolvedAllowPath::File(canonical_path(
-                "/Users/alice/project/output.log",
-            ))],
-            &project_dir,
-        );
+        let read_warnings =
+            project_dir_redundancy_warnings(AllowAccess::Read, &read_paths, &project_dir);
+        let write_warnings =
+            project_dir_redundancy_warnings(AllowAccess::Write, &write_paths, &project_dir);
 
         assert_eq!(
             read_warnings,
-            vec![
-                "warning: allow.read/--allow-read /Users/alice/project is already covered by $PROJECT_DIR"
-                    .to_owned()
-            ]
+            [format!(
+                "warning: allow.read/--allow-read {} is already covered by $PROJECT_DIR",
+                project_dir.display()
+            )]
         );
         assert_eq!(
             write_warnings,
-            vec![
-                "warning: allow.write/--allow-write /Users/alice/project/output.log is already covered by $PROJECT_DIR"
-                    .to_owned()
-            ]
+            [format!(
+                "warning: allow.write/--allow-write {}/output.log is already covered by $PROJECT_DIR",
+                project_dir.display()
+            )]
         );
     }
 
@@ -470,7 +498,10 @@ mod tests {
             AllowAccess::Read,
         ));
 
-        assert_eq!(actual, vec![ResolvedAllowPath::Directory(expected)]);
+        assert!(matches!(
+            actual.as_slice(),
+            [dir] if dir.path() == &expected && dir.is_directory()
+        ));
     }
 
     #[test]
@@ -486,7 +517,10 @@ mod tests {
             AllowAccess::Read,
         ));
 
-        assert_eq!(actual, vec![ResolvedAllowPath::File(expected)]);
+        assert!(matches!(
+            actual.as_slice(),
+            [file] if file.path() == &expected && !file.is_directory()
+        ));
     }
 
     #[test]
@@ -497,7 +531,7 @@ mod tests {
             AllowAccess::Read,
         ));
 
-        assert_eq!(actual, Vec::<ResolvedAllowPath>::new());
+        assert!(actual.is_empty());
     }
 
     #[test]

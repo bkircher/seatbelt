@@ -308,35 +308,33 @@ allow:
             "profiles:\n  - base.sb\nallow:\n  read:\n    - ~/src/pi\n",
         );
 
-        let invocation = must(load_invocation_config(
-            &home,
-            Some(PathBuf::from("pi")),
-            None,
-            vec![],
-            vec![cli_read_file.clone()],
-            vec![],
-        ));
         let expected_config_read_dir = canonicalized(
             config_read_dir,
             "failed to resolve expected config allow-read directory",
         );
         let expected_cli_read_file = canonicalized(
-            cli_read_file,
+            &cli_read_file,
             "failed to resolve expected CLI allow-read file",
         );
 
+        let invocation = must(load_invocation_config(
+            &home,
+            Some(PathBuf::from("pi")),
+            None,
+            vec![],
+            vec![cli_read_file],
+            vec![],
+        ));
+
         assert_eq!(invocation.allow_env, Vec::<EnvName>::new());
-        assert_eq!(
-            invocation.allow_read_paths,
-            vec![
-                ResolvedAllowPath::Directory(expected_config_read_dir.clone()),
-                ResolvedAllowPath::File(expected_cli_read_file.clone())
-            ]
-        );
-        assert_eq!(
-            invocation.allow_write_paths,
-            Vec::<ResolvedAllowPath>::new()
-        );
+        assert!(invocation.allow_write_paths.is_empty());
+        assert!(matches!(
+            invocation.allow_read_paths.as_slice(),
+            [dir, file] if dir.path() == &expected_config_read_dir
+                && dir.is_directory()
+                && file.path() == &expected_cli_read_file
+                && !file.is_directory()
+        ));
         assert!(profile_text_contains(
             &invocation.profile,
             &format!("(literal \"{}\")", expected_config_read_dir.display())
@@ -371,32 +369,33 @@ allow:
             "profiles:\n  - base.sb\nallow:\n  write:\n    - ~/dist\n",
         );
 
+        let expected_config_write_dir = canonicalized(
+            config_write_dir,
+            "failed to resolve expected config allow-write directory",
+        );
+        let expected_cli_write_file = canonicalized(
+            &cli_write_file,
+            "failed to resolve expected CLI allow-write file",
+        );
+
         let invocation = must(load_invocation_config(
             &home,
             Some(PathBuf::from("build")),
             None,
             vec![],
             vec![],
-            vec![cli_write_file.clone()],
+            vec![cli_write_file],
         ));
-        let expected_config_write_dir = canonicalized(
-            config_write_dir,
-            "failed to resolve expected config allow-write directory",
-        );
-        let expected_cli_write_file = canonicalized(
-            cli_write_file,
-            "failed to resolve expected CLI allow-write file",
-        );
 
         assert_eq!(invocation.allow_env, Vec::<EnvName>::new());
-        assert_eq!(invocation.allow_read_paths, Vec::<ResolvedAllowPath>::new());
-        assert_eq!(
-            invocation.allow_write_paths,
-            vec![
-                ResolvedAllowPath::Directory(expected_config_write_dir.clone()),
-                ResolvedAllowPath::File(expected_cli_write_file.clone())
-            ]
-        );
+        assert!(invocation.allow_read_paths.is_empty());
+        assert!(matches!(
+            invocation.allow_write_paths.as_slice(),
+            [dir, file] if dir.path() == &expected_config_write_dir
+                && dir.is_directory()
+                && file.path() == &expected_cli_write_file
+                && !file.is_directory()
+        ));
         assert!(profile_text_contains(
             &invocation.profile,
             "; Additional read/write paths from allow.write/--allow-write"

@@ -6,7 +6,14 @@ use std::{
 
 use eyre::{Context, Result, bail};
 
-/// A physical path without symlinks; encodes the `sandbox-exec` requirement in the type system.
+/// Represents a successfully resolved physical path.
+///
+/// Represents a path without symlinks. Encodes the `sandbox-exec` requirement in the type system.
+///
+/// Use this rule:
+/// - Path and PathBuf represent paths with no guarantees.
+/// - CanonicalPathBuf represents a successfully resolved physical path.
+/// - Convert to &Path only when an operation does not require the canonical path guarantee.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CanonicalPathBuf(PathBuf);
 

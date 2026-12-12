@@ -55,25 +55,14 @@ pub(crate) struct InvalidEnvName {
 }
 
 fn is_valid_env_name(name: &str) -> bool {
-    let mut chars = name.chars();
-
-    let Some(first) = chars.next() else {
+    let Some((&first, rest)) = name.as_bytes().split_first() else {
         return false;
     };
 
-    if !is_ascii_alpha_or_underscore(first) {
-        return false;
-    }
-
-    chars.all(is_ascii_alnum_or_underscore)
-}
-
-const fn is_ascii_alpha_or_underscore(character: char) -> bool {
-    character == '_' || character.is_ascii_alphabetic()
-}
-
-const fn is_ascii_alnum_or_underscore(character: char) -> bool {
-    character == '_' || character.is_ascii_alphanumeric()
+    (first == b'_' || first.is_ascii_alphabetic())
+        && rest
+            .iter()
+            .all(|&byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]
@@ -117,6 +106,24 @@ mod tests {
             Some(InvalidEnvName {
                 name: "BAD.NAME".to_owned()
             })
+        );
+    }
+
+    #[test]
+    fn rejects_non_ascii_environment_variable_names() {
+        let non_ascii_first = "ÉTOKEN";
+        let non_ascii_later = "TOKÉN";
+
+        let first = non_ascii_first.parse::<EnvName>();
+        let later = non_ascii_later.parse::<EnvName>();
+
+        assert_eq!(
+            first.map_err(|error| error.to_string()),
+            Err("invalid environment variable name: ÉTOKEN".to_owned())
+        );
+        assert_eq!(
+            later.map_err(|error| error.to_string()),
+            Err("invalid environment variable name: TOKÉN".to_owned())
         );
     }
 
