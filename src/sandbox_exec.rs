@@ -12,8 +12,8 @@ use crate::{env_name::EnvName, paths::CanonicalPathBuf, profile::SandboxProfile}
 
 const SANDBOX_EXEC_PATH: &str = "/usr/bin/sandbox-exec";
 
-pub(crate) struct SandboxContext<'a> {
-    pub(crate) profile: &'a SandboxProfile,
+pub(crate) struct SandboxContext {
+    pub(crate) profile: SandboxProfile,
     pub(crate) resolved_users_dir: CanonicalPathBuf,
     pub(crate) resolved_home: CanonicalPathBuf,
     pub(crate) project_dir: CanonicalPathBuf,
@@ -33,14 +33,14 @@ impl EnvSource for ProcessEnv {
 }
 
 pub(crate) fn build_final_command(
-    sandbox_context: &SandboxContext<'_>,
+    sandbox_context: &SandboxContext,
     env_source: &impl EnvSource,
     allow_env: &[EnvName],
     command: &[OsString],
 ) -> Result<Vec<OsString>> {
     let mut final_command = vec![OsString::from(SANDBOX_EXEC_PATH)];
 
-    match sandbox_context.profile {
+    match &sandbox_context.profile {
         SandboxProfile::File(profile) => {
             final_command.push(OsString::from("-f"));
             final_command.push(OsString::from(profile.as_os_str()));
@@ -163,7 +163,7 @@ mod tests {
         SandboxProfile::File(canonical_path("/profiles/default.sb"))
     }
 
-    fn sandbox_context(profile: &SandboxProfile) -> SandboxContext<'_> {
+    fn sandbox_context(profile: SandboxProfile) -> SandboxContext {
         SandboxContext {
             profile,
             resolved_users_dir: canonical_path("/Users"),
@@ -191,8 +191,7 @@ mod tests {
             ("EXTRA_TOKEN".to_owned(), os("secret")),
         ]));
 
-        let profile = file_profile();
-        let context = sandbox_context(&profile);
+        let context = sandbox_context(file_profile());
 
         let actual = must(build_final_command(
             &context,
@@ -241,8 +240,7 @@ mod tests {
     #[test]
     fn build_final_command_uses_defaults_for_missing_base_env() {
         let env_source = empty_env();
-        let profile = file_profile();
-        let context = sandbox_context(&profile);
+        let context = sandbox_context(file_profile());
 
         let actual = must(build_final_command(
             &context,
@@ -282,9 +280,9 @@ mod tests {
     #[test]
     fn build_final_command_uses_generated_profile_text() {
         let env_source = empty_env();
-        let profile =
-            SandboxProfile::Text("(version 1)\n(import \"/profiles/base.sb\")\n".to_owned());
-        let context = sandbox_context(&profile);
+        let context = sandbox_context(SandboxProfile::Text(
+            "(version 1)\n(import \"/profiles/base.sb\")\n".to_owned(),
+        ));
 
         let actual = must(build_final_command(
             &context,
@@ -324,9 +322,7 @@ mod tests {
     #[test]
     fn build_final_command_rejects_unset_allow_env_name() {
         let env_source = empty_env();
-
-        let profile = file_profile();
-        let context = sandbox_context(&profile);
+        let context = sandbox_context(file_profile());
 
         let result =
             build_final_command(&context, &env_source, &[env_name("TOKEN")], &[os("true")]);

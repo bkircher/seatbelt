@@ -42,12 +42,12 @@ pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
                 cli.allow_read,
                 cli.allow_write,
             )?;
-            run(&invocation, run_args.dry_run, &run_args.command).wrap_err("run command failed")
+            run(invocation, run_args.dry_run, &run_args.command).wrap_err("run command failed")
         }
     }
 }
 
-fn run(invocation: &InvocationConfig, dry_run: bool, command: &[OsString]) -> Result<()> {
+fn run(invocation: InvocationConfig, dry_run: bool, command: &[OsString]) -> Result<()> {
     let home = required_env_path("HOME")?;
     let resolved_home = CanonicalPathBuf::new(&home)
         .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
@@ -94,7 +94,7 @@ fn run(invocation: &InvocationConfig, dry_run: bool, command: &[OsString]) -> Re
     validate_tmpdir(&resolved_tmpdir)?;
 
     let sandbox_context = SandboxContext {
-        profile: &invocation.profile,
+        profile: invocation.profile,
         resolved_users_dir,
         resolved_home,
         project_dir,
