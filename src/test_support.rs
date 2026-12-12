@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use eyre::Context;
 use tempfile::TempDir;
 
 use crate::{env_name::EnvName, paths::CanonicalPathBuf, profile::SandboxProfile};
@@ -26,24 +25,19 @@ pub(crate) fn temp_dir() -> TempDir {
     must(TempDir::new())
 }
 
+#[track_caller]
 pub(crate) fn create_dir_all(path: &Path) {
-    must(
-        fs::create_dir_all(path)
-            .wrap_err_with(|| format!("failed to create test directory: {}", path.display())),
-    );
+    fs::create_dir_all(path).expect("failed to create test directory");
 }
 
+#[track_caller]
 pub(crate) fn write_file(path: impl AsRef<Path>, contents: &str) {
-    let path = path.as_ref();
-    must(
-        fs::write(path, contents)
-            .wrap_err_with(|| format!("failed to write test file: {}", path.display())),
-    );
+    fs::write(path, contents).expect("failed to write test file");
 }
 
+#[track_caller]
 pub(crate) fn canonicalized(path: impl AsRef<Path>, context: &str) -> CanonicalPathBuf {
-    let path = path.as_ref();
-    must(CanonicalPathBuf::new(path).wrap_err_with(|| format!("{context}: {}", path.display())))
+    CanonicalPathBuf::new(path).expect(context)
 }
 
 pub(crate) fn canonical_path(path: &str) -> CanonicalPathBuf {
