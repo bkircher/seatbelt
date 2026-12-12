@@ -11,21 +11,18 @@ pub(crate) fn shell_words(args: &[OsString]) -> String {
 }
 
 fn shell_quote(arg: &OsStr) -> String {
-    let bytes = arg.as_bytes();
-
-    if bytes.is_empty() {
+    if arg.is_empty() {
         return "''".to_owned();
     }
 
-    if bytes.iter().all(|byte| is_shell_safe_byte(*byte)) {
-        return bytes.iter().map(|byte| char::from(*byte)).collect();
-    }
-
     if let Some(text) = arg.to_str() {
+        if text.bytes().all(is_shell_safe_byte) {
+            return text.to_owned();
+        }
         return shell_single_quote(text);
     }
 
-    shell_ansi_c_quote(bytes)
+    shell_ansi_c_quote(arg.as_bytes())
 }
 
 fn shell_single_quote(text: &str) -> String {
@@ -90,6 +87,24 @@ mod tests {
 
     use super::*;
     use crate::test_support::os;
+
+    #[test]
+    fn shell_words_leaves_safe_ascii_arguments_unquoted() {
+        let command = [os("/usr/bin/env"), os("FOO_1=a+b:c,d.e/f-g@h%i")];
+
+        let actual = shell_words(&command);
+
+        assert_eq!(actual, "/usr/bin/env FOO_1=a+b:c,d.e/f-g@h%i");
+    }
+
+    #[test]
+    fn shell_words_quotes_empty_and_unsafe_ascii_arguments() {
+        let command = [os(""), os("hello world"), os("it's")];
+
+        let actual = shell_words(&command);
+
+        assert_eq!(actual, r#"'' 'hello world' 'it'\''s'"#);
+    }
 
     #[test]
     fn shell_words_preserves_non_ascii_arguments() {
