@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -10,19 +10,12 @@ use eyre::{Context, Result, bail};
 pub(crate) struct CanonicalPathBuf(PathBuf);
 
 impl CanonicalPathBuf {
-    pub(crate) fn new(path: impl AsRef<Path>, context: &str) -> Result<Self> {
-        let path = path.as_ref();
-        fs::canonicalize(path)
-            .map(Self)
-            .wrap_err_with(|| format!("{context}: {}", path.display()))
+    pub(crate) fn new(path: impl AsRef<Path>) -> io::Result<Self> {
+        fs::canonicalize(path).map(Self)
     }
 
     pub(crate) fn as_path(&self) -> &Path {
         &self.0
-    }
-
-    fn into_path_buf(self) -> PathBuf {
-        self.0
     }
 
     pub(crate) fn display(&self) -> std::path::Display<'_> {
@@ -52,9 +45,40 @@ pub(crate) fn canonicalize_existing_file(path: &Path, context: &str) -> Result<P
         bail!("{context}: {}", path.display());
     }
 
-    canonicalize(path, "failed to resolve file path")
+    fs::canonicalize(path)
+        .wrap_err_with(|| format!("failed to resolve file path: {}", path.display()))
 }
 
-pub(crate) fn canonicalize(path: impl AsRef<Path>, context: &str) -> Result<PathBuf> {
-    CanonicalPathBuf::new(path, context).map(CanonicalPathBuf::into_path_buf)
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+    use crate::test_support::*;
+
+    #[test]
+    fn canonical_path_buf_resolves_existing_directory() {
+        let temp = temp_dir();
+        let nested = temp.path().join("a/b");
+        create_dir_all(&nested);
+        let non_canonical = nested.join("../b");
+        let expected = must(fs::canonicalize(&nested));
+
+        let actual = must(CanonicalPathBuf::new(&non_canonical));
+
+        assert_eq!(actual.as_path(), expected.as_path());
+    }
+
+    #[test]
+    fn canonical_path_buf_returns_not_found_for_missing_path() {
+        let temp = temp_dir();
+        let missing = temp.path().join("missing");
+
+        let result = CanonicalPathBuf::new(&missing);
+
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(io::ErrorKind::NotFound)
+        );
+    }
 }

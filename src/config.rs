@@ -188,7 +188,8 @@ fn build_config_profile(
 
 fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<PathBuf> {
     if config_arg.is_file() {
-        return crate::paths::canonicalize(config_arg, "failed to resolve config path");
+        return fs::canonicalize(config_arg)
+            .wrap_err_with(|| format!("failed to resolve config path: {}", config_arg.display()));
     }
 
     if config_arg.is_absolute() {
@@ -199,7 +200,9 @@ fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<PathBuf> {
     let candidates = config_path_candidates(&config_dir, config_arg);
     for candidate in &candidates {
         if candidate.is_file() {
-            return crate::paths::canonicalize(candidate, "failed to resolve config path");
+            return fs::canonicalize(candidate).wrap_err_with(|| {
+                format!("failed to resolve config path: {}", candidate.display())
+            });
         }
     }
 

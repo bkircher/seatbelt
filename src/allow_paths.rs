@@ -5,7 +5,7 @@ use std::{
 
 use eyre::{Context, Result, bail, eyre};
 
-use crate::paths::{CanonicalPathBuf, canonicalize, expand_home_path};
+use crate::paths::{CanonicalPathBuf, expand_home_path};
 
 const OVERLY_BROAD_HOME_SUBDIRECTORIES: &[&str] = &["Documents", "src"];
 
@@ -68,8 +68,12 @@ pub(crate) fn resolve_allow_paths(
     let mut resolved_paths = Vec::with_capacity(paths.len());
     for path in paths {
         let expanded_path = expand_home_path(home, path);
-        let context = format!("failed to resolve {option_name} path");
-        let resolved_path = CanonicalPathBuf::new(&expanded_path, &context)?;
+        let resolved_path = CanonicalPathBuf::new(&expanded_path).wrap_err_with(|| {
+            format!(
+                "failed to resolve {option_name} path: {}",
+                expanded_path.display()
+            )
+        })?;
         let metadata = fs::metadata(resolved_path.as_path()).wrap_err_with(|| {
             format!(
                 "failed to inspect {option_name} path: {}",
@@ -121,28 +125,32 @@ pub(crate) fn is_overly_broad_directory(home: &Path, directory: &Path) -> Result
 }
 
 fn broad_directory_paths(home: &Path) -> Result<Vec<PathBuf>> {
-    let resolved_home = canonicalize(home, "failed to resolve HOME")?;
-    let resolved_users_dir = canonicalize(
-        resolved_home
-            .parent()
-            .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?,
-        "failed to resolve users directory",
-    )?;
+    let resolved_home = fs::canonicalize(home)
+        .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
+    let users_dir = resolved_home
+        .parent()
+        .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?;
+    let resolved_users_dir = fs::canonicalize(users_dir)
+        .wrap_err_with(|| format!("failed to resolve users directory: {}", users_dir.display()))?;
     let mut paths = vec![
         PathBuf::from("/"),
         resolved_users_dir,
         resolved_home.clone(),
     ];
     for subdirectory in OVERLY_BROAD_HOME_SUBDIRECTORIES {
-        push_existing_broad_directory(&mut paths, resolved_home.join(subdirectory))?;
+        push_existing_broad_directory(&mut paths, &resolved_home.join(subdirectory))?;
     }
 
     Ok(paths)
 }
 
-fn push_existing_broad_directory(paths: &mut Vec<PathBuf>, path: PathBuf) -> Result<()> {
+fn push_existing_broad_directory(paths: &mut Vec<PathBuf>, path: &Path) -> Result<()> {
     if path.is_dir() {
-        paths.push(canonicalize(path, "failed to resolve broad directory")?);
+        paths.push(
+            fs::canonicalize(path).wrap_err_with(|| {
+                format!("failed to resolve broad directory: {}", path.display())
+            })?,
+        );
     }
 
     Ok(())

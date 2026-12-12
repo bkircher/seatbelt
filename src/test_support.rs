@@ -42,7 +42,8 @@ pub(crate) fn write_file(path: impl AsRef<Path>, contents: &str) {
 }
 
 pub(crate) fn canonicalized(path: impl AsRef<Path>, context: &str) -> CanonicalPathBuf {
-    must(CanonicalPathBuf::new(path, context))
+    let path = path.as_ref();
+    must(CanonicalPathBuf::new(path).wrap_err_with(|| format!("{context}: {}", path.display())))
 }
 
 pub(crate) fn canonical_path(path: &str) -> CanonicalPathBuf {

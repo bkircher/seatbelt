@@ -60,21 +60,25 @@ pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
 
 fn run(config: &RunConfig) -> Result<()> {
     let home = required_env_path("HOME")?;
-    let resolved_home = CanonicalPathBuf::new(&home, "failed to resolve HOME")?;
-    let resolved_users_dir = CanonicalPathBuf::new(
-        resolved_home
-            .as_path()
-            .parent()
-            .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?,
-        "failed to resolve users directory",
-    )?;
-    let mut project_dir = CanonicalPathBuf::new(
-        env::current_dir().wrap_err("failed to read current directory")?,
-        "failed to resolve current directory",
-    )?;
+    let resolved_home = CanonicalPathBuf::new(&home)
+        .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
+    let users_dir = resolved_home
+        .as_path()
+        .parent()
+        .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?;
+    let resolved_users_dir = CanonicalPathBuf::new(users_dir)
+        .wrap_err_with(|| format!("failed to resolve users directory: {}", users_dir.display()))?;
+    let current_dir = env::current_dir().wrap_err("failed to read current directory")?;
+    let mut project_dir = CanonicalPathBuf::new(&current_dir).wrap_err_with(|| {
+        format!(
+            "failed to resolve current directory: {}",
+            current_dir.display()
+        )
+    })?;
 
     if let Some(git_root) = git_root(project_dir.as_path())? {
-        project_dir = CanonicalPathBuf::new(git_root, "failed to resolve Git root")?;
+        project_dir = CanonicalPathBuf::new(&git_root)
+            .wrap_err_with(|| format!("failed to resolve Git root: {}", git_root.display()))?;
     }
 
     if is_overly_broad_directory(resolved_home.as_path(), project_dir.as_path())? {
@@ -97,7 +101,8 @@ fn run(config: &RunConfig) -> Result<()> {
     }
 
     let tmpdir = required_env_path("TMPDIR")?;
-    let resolved_tmpdir = CanonicalPathBuf::new(tmpdir, "failed to resolve TMPDIR")?;
+    let resolved_tmpdir = CanonicalPathBuf::new(&tmpdir)
+        .wrap_err_with(|| format!("failed to resolve TMPDIR: {}", tmpdir.display()))?;
     validate_tmpdir(resolved_tmpdir.as_path())?;
 
     let sandbox_context = SandboxContext {
