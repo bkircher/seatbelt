@@ -1,5 +1,6 @@
 use std::{
     fs, io,
+    ops::Deref,
     path::{Path, PathBuf},
 };
 
@@ -14,17 +15,23 @@ impl CanonicalPathBuf {
         fs::canonicalize(path).map(Self)
     }
 
-    pub(crate) fn as_path(&self) -> &Path {
-        &self.0
-    }
-
-    pub(crate) fn display(&self) -> std::path::Display<'_> {
-        self.0.display()
-    }
-
     #[cfg(test)]
     pub(crate) fn assume_canonical_for_test(path: impl Into<PathBuf>) -> Self {
         Self(path.into())
+    }
+}
+
+impl Deref for CanonicalPathBuf {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for CanonicalPathBuf {
+    fn as_ref(&self) -> &Path {
+        self
     }
 }
 
@@ -66,7 +73,7 @@ mod tests {
 
         let actual = must(CanonicalPathBuf::new(&non_canonical));
 
-        assert_eq!(actual.as_path(), expected.as_path());
+        assert_eq!(&*actual, &*expected);
     }
 
     #[test]

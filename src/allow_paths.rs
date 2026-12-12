@@ -18,7 +18,7 @@ pub(crate) enum ResolvedAllowPath {
 impl ResolvedAllowPath {
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::File(path) | Self::Directory(path) => path.as_path(),
+            Self::File(path) | Self::Directory(path) => path,
         }
     }
 }
@@ -74,7 +74,7 @@ pub(crate) fn resolve_allow_paths(
                 expanded_path.display()
             )
         })?;
-        let metadata = fs::metadata(resolved_path.as_path()).wrap_err_with(|| {
+        let metadata = fs::metadata(&resolved_path).wrap_err_with(|| {
             format!(
                 "failed to inspect {option_name} path: {}",
                 resolved_path.display()
@@ -109,7 +109,7 @@ fn reject_overly_broad_directories(
 
     for path in paths {
         if let ResolvedAllowPath::Directory(path) = path
-            && is_overly_broad_directory(home, path.as_path())?
+            && is_overly_broad_directory(home, path)?
         {
             bail!("{option_name} directory is too broad: {}", path.display());
         }
@@ -197,30 +197,18 @@ mod tests {
         let resolved_src = canonicalized(&src, "failed to resolve src");
         let resolved_project = canonicalized(&project, "failed to resolve project");
 
-        let root_is_broad = must(is_overly_broad_directory(
-            resolved_home.as_path(),
-            Path::new("/"),
-        ));
+        let root_is_broad = must(is_overly_broad_directory(&resolved_home, Path::new("/")));
         let users_dir_is_broad = must(is_overly_broad_directory(
-            resolved_home.as_path(),
-            resolved_users_dir.as_path(),
+            &resolved_home,
+            &resolved_users_dir,
         ));
-        let home_is_broad = must(is_overly_broad_directory(
-            resolved_home.as_path(),
-            resolved_home.as_path(),
-        ));
+        let home_is_broad = must(is_overly_broad_directory(&resolved_home, &resolved_home));
         let documents_is_broad = must(is_overly_broad_directory(
-            resolved_home.as_path(),
-            resolved_documents.as_path(),
+            &resolved_home,
+            &resolved_documents,
         ));
-        let src_is_broad = must(is_overly_broad_directory(
-            resolved_home.as_path(),
-            resolved_src.as_path(),
-        ));
-        let project_is_broad = must(is_overly_broad_directory(
-            resolved_home.as_path(),
-            resolved_project.as_path(),
-        ));
+        let src_is_broad = must(is_overly_broad_directory(&resolved_home, &resolved_src));
+        let project_is_broad = must(is_overly_broad_directory(&resolved_home, &resolved_project));
 
         assert!(root_is_broad);
         assert!(users_dir_is_broad);

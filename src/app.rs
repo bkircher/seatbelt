@@ -63,7 +63,6 @@ fn run(config: &RunConfig) -> Result<()> {
     let resolved_home = CanonicalPathBuf::new(&home)
         .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
     let users_dir = resolved_home
-        .as_path()
         .parent()
         .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?;
     let resolved_users_dir = CanonicalPathBuf::new(users_dir)
@@ -76,26 +75,26 @@ fn run(config: &RunConfig) -> Result<()> {
         )
     })?;
 
-    if let Some(git_root) = git_root(project_dir.as_path())? {
+    if let Some(git_root) = git_root(&project_dir)? {
         project_dir = CanonicalPathBuf::new(&git_root)
             .wrap_err_with(|| format!("failed to resolve Git root: {}", git_root.display()))?;
     }
 
-    if is_overly_broad_directory(resolved_home.as_path(), project_dir.as_path())? {
+    if is_overly_broad_directory(&resolved_home, &project_dir)? {
         bail!("project directory is too broad: {}", project_dir.display());
     }
 
     for warning in project_dir_redundancy_warnings(
         AllowAccess::Read,
         &config.invocation.allow_read_paths,
-        project_dir.as_path(),
+        &project_dir,
     ) {
         eprintln!("{warning}");
     }
     for warning in project_dir_redundancy_warnings(
         AllowAccess::Write,
         &config.invocation.allow_write_paths,
-        project_dir.as_path(),
+        &project_dir,
     ) {
         eprintln!("{warning}");
     }
@@ -103,7 +102,7 @@ fn run(config: &RunConfig) -> Result<()> {
     let tmpdir = required_env_path("TMPDIR")?;
     let resolved_tmpdir = CanonicalPathBuf::new(&tmpdir)
         .wrap_err_with(|| format!("failed to resolve TMPDIR: {}", tmpdir.display()))?;
-    validate_tmpdir(resolved_tmpdir.as_path())?;
+    validate_tmpdir(&resolved_tmpdir)?;
 
     let sandbox_context = SandboxContext {
         profile: &config.invocation.profile,

@@ -43,7 +43,7 @@ pub(crate) fn build_final_command(
     match sandbox_context.profile {
         SandboxProfile::File(profile) => {
             final_command.push(OsString::from("-f"));
-            final_command.push(profile.as_os_str().to_os_string());
+            final_command.push(OsString::from(profile));
         }
         SandboxProfile::Text(profile) => {
             final_command.push(OsString::from("-p"));
@@ -53,16 +53,16 @@ pub(crate) fn build_final_command(
 
     final_command.extend([
         OsString::from("-D"),
-        env_pair_path("_USERS_DIR", sandbox_context.resolved_users_dir.as_path()),
+        env_pair_path("_USERS_DIR", &sandbox_context.resolved_users_dir),
         OsString::from("-D"),
-        env_pair_path("_HOME", sandbox_context.resolved_home.as_path()),
+        env_pair_path("_HOME", &sandbox_context.resolved_home),
         OsString::from("-D"),
-        env_pair_path("_PROJECT_DIR", sandbox_context.project_dir.as_path()),
+        env_pair_path("_PROJECT_DIR", &sandbox_context.project_dir),
         OsString::from("-D"),
-        env_pair_path("_TMPDIR", sandbox_context.resolved_tmpdir.as_path()),
+        env_pair_path("_TMPDIR", &sandbox_context.resolved_tmpdir),
         OsString::from("/usr/bin/env"),
         OsString::from("-i"),
-        env_pair_path("HOME", sandbox_context.resolved_home.as_path()),
+        env_pair_path("HOME", &sandbox_context.resolved_home),
         env_pair("USER", env_source.var_os("USER").unwrap_or_default()),
         env_pair(
             "SHELL",
@@ -83,7 +83,7 @@ pub(crate) fn build_final_command(
                 .unwrap_or_else(|| OsString::from("en_US.UTF-8")),
         ),
         env_pair("PATH", env_source.var_os("PATH").unwrap_or_default()),
-        env_pair_path("TMPDIR", sandbox_context.resolved_tmpdir.as_path()),
+        env_pair_path("TMPDIR", &sandbox_context.resolved_tmpdir),
     ]);
 
     append_if_set(&mut final_command, env_source, "SSH_AUTH_SOCK");

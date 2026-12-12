@@ -434,7 +434,7 @@ allow:
 
         assert!(matches!(
             profile,
-            SandboxProfile::File(actual) if actual.as_path() == expected.as_path()
+            SandboxProfile::File(actual) if actual.as_path() == &*expected
         ));
     }
 
