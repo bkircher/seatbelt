@@ -19,12 +19,6 @@ use crate::{
 
 const REQUIRED_TMPDIR_PREFIX: &str = "/private/var/folders";
 
-struct RunConfig {
-    invocation: InvocationConfig,
-    dry_run: bool,
-    command: Vec<OsString>,
-}
-
 pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
     let home = required_env_path("HOME")?;
 
@@ -48,17 +42,12 @@ pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
                 cli.allow_read,
                 cli.allow_write,
             )?;
-            run(&RunConfig {
-                invocation,
-                dry_run: run_args.dry_run,
-                command: run_args.command,
-            })
-            .wrap_err("run command failed")
+            run(&invocation, run_args.dry_run, &run_args.command).wrap_err("run command failed")
         }
     }
 }
 
-fn run(config: &RunConfig) -> Result<()> {
+fn run(invocation: &InvocationConfig, dry_run: bool, command: &[OsString]) -> Result<()> {
     let home = required_env_path("HOME")?;
     let resolved_home = CanonicalPathBuf::new(&home)
         .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
@@ -86,14 +75,14 @@ fn run(config: &RunConfig) -> Result<()> {
 
     for warning in project_dir_redundancy_warnings(
         AllowAccess::Read,
-        &config.invocation.allow_read_paths,
+        &invocation.allow_read_paths,
         &project_dir,
     ) {
         eprintln!("{warning}");
     }
     for warning in project_dir_redundancy_warnings(
         AllowAccess::Write,
-        &config.invocation.allow_write_paths,
+        &invocation.allow_write_paths,
         &project_dir,
     ) {
         eprintln!("{warning}");
@@ -105,7 +94,7 @@ fn run(config: &RunConfig) -> Result<()> {
     validate_tmpdir(&resolved_tmpdir)?;
 
     let sandbox_context = SandboxContext {
-        profile: &config.invocation.profile,
+        profile: &invocation.profile,
         resolved_users_dir,
         resolved_home,
         project_dir,
@@ -114,11 +103,11 @@ fn run(config: &RunConfig) -> Result<()> {
     let final_command = build_final_command(
         &sandbox_context,
         &ProcessEnv,
-        &config.invocation.allow_env,
-        &config.command,
+        &invocation.allow_env,
+        command,
     )?;
 
-    if config.dry_run {
+    if dry_run {
         println!("{}", shell_words(&final_command));
         return Ok(());
     }
