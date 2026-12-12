@@ -1,0 +1,4 @@
+; tools/postgres.sb
+
+; PostgreSQL uses System V shared memory and semaphores during initialization.
+(allow ipc-sysv-shm ipc-sysv-sem)
