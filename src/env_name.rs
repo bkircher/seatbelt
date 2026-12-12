@@ -1,9 +1,10 @@
 use std::{fmt, str::FromStr};
 
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use thiserror::Error;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub(crate) struct EnvName(String);
 
 impl EnvName {
@@ -29,16 +30,6 @@ impl FromStr for EnvName {
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         Self::try_from(name.to_owned())
-    }
-}
-
-impl<'de> Deserialize<'de> for EnvName {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let name = String::deserialize(deserializer)?;
-        Self::try_from(name).map_err(serde::de::Error::custom)
     }
 }
 
