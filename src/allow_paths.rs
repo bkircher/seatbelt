@@ -64,7 +64,12 @@ pub(crate) fn resolve_allow_paths(
     paths: &[PathBuf],
     access: AllowAccess,
 ) -> Result<Vec<ResolvedAllowPath>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+
     let option_name = access.option_name();
+    let broad_directories = broad_directory_paths(home)?;
     let mut resolved_paths = Vec::with_capacity(paths.len());
     for path in paths {
         let expanded_path = expand_home_path(home, path);
@@ -83,6 +88,15 @@ pub(crate) fn resolve_allow_paths(
         let allow_path = if metadata.is_file() {
             ResolvedAllowPath::File(resolved_path)
         } else if metadata.is_dir() {
+            if broad_directories
+                .iter()
+                .any(|broad_directory| resolved_path.as_ref() == broad_directory)
+            {
+                bail!(
+                    "{option_name} directory is too broad: {}",
+                    resolved_path.display()
+                );
+            }
             ResolvedAllowPath::Directory(resolved_path)
         } else {
             bail!(
@@ -93,29 +107,7 @@ pub(crate) fn resolve_allow_paths(
         resolved_paths.push(allow_path);
     }
 
-    if !resolved_paths.is_empty() {
-        reject_overly_broad_directories(home, &resolved_paths, access)?;
-    }
-
     Ok(resolved_paths)
-}
-
-fn reject_overly_broad_directories(
-    home: &Path,
-    paths: &[ResolvedAllowPath],
-    access: AllowAccess,
-) -> Result<()> {
-    let option_name = access.option_name();
-
-    for path in paths {
-        if let ResolvedAllowPath::Directory(path) = path
-            && is_overly_broad_directory(home, path)?
-        {
-            bail!("{option_name} directory is too broad: {}", path.display());
-        }
-    }
-
-    Ok(())
 }
 
 pub(crate) fn is_overly_broad_directory(home: &Path, directory: &Path) -> Result<bool> {
@@ -138,22 +130,15 @@ fn broad_directory_paths(home: &Path) -> Result<Vec<PathBuf>> {
         resolved_home.clone(),
     ];
     for subdirectory in OVERLY_BROAD_HOME_SUBDIRECTORIES {
-        push_existing_broad_directory(&mut paths, &resolved_home.join(subdirectory))?;
+        let candidate = resolved_home.join(subdirectory);
+        if candidate.is_dir() {
+            paths.push(fs::canonicalize(&candidate).wrap_err_with(|| {
+                format!("failed to resolve broad directory: {}", candidate.display())
+            })?);
+        }
     }
 
     Ok(paths)
-}
-
-fn push_existing_broad_directory(paths: &mut Vec<PathBuf>, path: &Path) -> Result<()> {
-    if path.is_dir() {
-        paths.push(
-            fs::canonicalize(path).wrap_err_with(|| {
-                format!("failed to resolve broad directory: {}", path.display())
-            })?,
-        );
-    }
-
-    Ok(())
 }
 
 pub(crate) fn project_dir_redundancy_warnings(
@@ -496,5 +481,41 @@ mod tests {
         ));
 
         assert_eq!(actual, vec![ResolvedAllowPath::File(expected)]);
+    }
+
+    #[test]
+    fn resolve_allow_paths_returns_empty_without_reading_home() {
+        let actual = must(resolve_allow_paths(
+            Path::new("/nonexistent-seatbelt-home"),
+            &[],
+            AllowAccess::Read,
+        ));
+
+        assert_eq!(actual, Vec::<ResolvedAllowPath>::new());
+    }
+
+    #[test]
+    fn resolve_allow_paths_rejects_broad_directory_in_multi_path_list() {
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        let project = home.join("src/project");
+        let allowed_file = temp.path().join("notes.txt");
+        create_dir_all(&project);
+        write_file(&allowed_file, "hello\n");
+
+        let result = resolve_allow_paths(
+            &home,
+            &[allowed_file, PathBuf::from("~/src"), project],
+            AllowAccess::Read,
+        );
+
+        let expected_src = canonicalized(home.join("src"), "failed to resolve expected src");
+        assert_eq!(
+            result.err().map(|error| error.to_string()),
+            Some(format!(
+                "--allow-read directory is too broad: {}",
+                expected_src.display()
+            ))
+        );
     }
 }
