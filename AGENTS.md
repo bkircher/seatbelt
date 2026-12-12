@@ -1,6 +1,8 @@
 # AGENTS.md
 
 - This repository provides a wrapper for `sandbox-exec`.
+- The binary has no public Rust API. Use `pub(crate)` for items shared by
+  modules and keep local helpers private.
 - Run `cargo fmt`, `cargo test`, `cargo build --release`, and `cargo lint` to
   verify changes.
 - In tests, prefer direct `assert!`/`assert_eq!` expectations over manual
