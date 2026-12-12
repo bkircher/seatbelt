@@ -10,5 +10,5 @@ profiles:
    - tools/cargo.sb
    - tools/python.sb
    - tools/nvim.sb
-   - agents/pi.sb
    - tools/plannotator.sb
+   - agents/pi.sb

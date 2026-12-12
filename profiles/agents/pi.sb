@@ -40,7 +40,7 @@
 ; though.
 (allow file-read* file-write*
     (subpath (string-append pi-config "/skills"))
-    (subpath "/Users/bk/src/skills"))
+    (subpath (string-append home-dir "/src/skills")))
 
 ; Pi writes session JSONL files under ~/.pi/agent/sessions. Commands such as
 ; /share and /export need the persisted session file to exist.
