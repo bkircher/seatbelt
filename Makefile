@@ -15,7 +15,7 @@ build:
 
 install: build
 	@if [ -d "$(INSTALL_BIN)" ]; then \
-		install -m 0755 "$(BINARY)" "$(INSTALL_BIN)/seatbelt"; \
+		install -m 0755 "$(BINARY)" "$(INSTALL_BIN)/seatbelt" && \
 		echo "Installed $(INSTALL_BIN)/seatbelt"; \
 	fi
 	mkdir -p "$(INSTALL_CONFIG)/profiles"
