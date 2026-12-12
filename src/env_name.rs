@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnvName(String);
+pub(crate) struct EnvName(String);
 
 impl EnvName {
     pub(crate) fn as_str(&self) -> &str {
@@ -50,7 +50,7 @@ impl std::fmt::Display for EnvName {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("invalid environment variable name: {name}")]
-pub struct InvalidEnvName {
+pub(crate) struct InvalidEnvName {
     name: String,
 }
 

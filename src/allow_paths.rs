@@ -10,7 +10,7 @@ use crate::paths::{CanonicalPathBuf, canonicalize, expand_home_path};
 const OVERLY_BROAD_HOME_SUBDIRECTORIES: &[&str] = &["Documents", "src"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ResolvedAllowPath {
+pub(crate) enum ResolvedAllowPath {
     File(CanonicalPathBuf),
     Directory(CanonicalPathBuf),
 }
@@ -24,20 +24,20 @@ impl ResolvedAllowPath {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum AllowAccess {
+pub(crate) enum AllowAccess {
     Read,
     Write,
 }
 
 impl AllowAccess {
-    pub(crate) const fn option_name(self) -> &'static str {
+    const fn option_name(self) -> &'static str {
         match self {
             Self::Read => "--allow-read",
             Self::Write => "--allow-write",
         }
     }
 
-    pub(crate) const fn source_label(self) -> &'static str {
+    const fn source_label(self) -> &'static str {
         match self {
             Self::Read => "allow.read/--allow-read",
             Self::Write => "allow.write/--allow-write",
@@ -59,7 +59,7 @@ impl AllowAccess {
     }
 }
 
-pub fn resolve_allow_paths(
+pub(crate) fn resolve_allow_paths(
     home: &Path,
     paths: &[PathBuf],
     access: AllowAccess,
@@ -114,7 +114,7 @@ fn reject_overly_broad_directories(
     Ok(())
 }
 
-pub fn is_overly_broad_directory(home: &Path, directory: &Path) -> Result<bool> {
+pub(crate) fn is_overly_broad_directory(home: &Path, directory: &Path) -> Result<bool> {
     Ok(broad_directory_paths(home)?
         .iter()
         .any(|broad_directory| directory == broad_directory))
@@ -148,7 +148,7 @@ fn push_existing_broad_directory(paths: &mut Vec<PathBuf>, path: PathBuf) -> Res
     Ok(())
 }
 
-pub fn project_dir_redundancy_warnings(
+pub(crate) fn project_dir_redundancy_warnings(
     access: AllowAccess,
     paths: &[ResolvedAllowPath],
     project_dir: &Path,
@@ -172,7 +172,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
-    use crate::{app::required_env_path, test_support::*};
+    use crate::test_support::*;
 
     #[test]
     fn identifies_overly_broad_directories_and_accepts_a_child_project() {
@@ -472,7 +472,9 @@ mod tests {
 
     #[test]
     fn resolve_allow_paths_resolves_read_relative_directories() {
-        let home = must(required_env_path("HOME"));
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        create_dir_all(&home);
         let expected = canonicalized(Path::new("src"), "failed to resolve test directory");
 
         let actual = must(resolve_allow_paths(
@@ -486,7 +488,9 @@ mod tests {
 
     #[test]
     fn resolve_allow_paths_resolves_read_files() {
-        let home = must(required_env_path("HOME"));
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        create_dir_all(&home);
         let expected = canonicalized(Path::new("Cargo.toml"), "failed to resolve test file");
 
         let actual = must(resolve_allow_paths(

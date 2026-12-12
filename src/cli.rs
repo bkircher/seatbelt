@@ -11,48 +11,48 @@ use crate::env_name::EnvName;
     subcommand_required = true,
     arg_required_else_help = true
 )]
-pub struct Cli {
+pub(crate) struct Cli {
     #[arg(
         long = "allow-env",
         value_name = "NAME",
         help = "Pass through one additional environment variable"
     )]
-    pub allow_env: Vec<EnvName>,
+    pub(crate) allow_env: Vec<EnvName>,
 
     #[arg(
         long = "allow-read",
         value_name = "PATH",
         help = "Allow read-only access to an additional file or directory"
     )]
-    pub allow_read: Vec<PathBuf>,
+    pub(crate) allow_read: Vec<PathBuf>,
 
     #[arg(
         long = "allow-write",
         value_name = "PATH",
         help = "Allow read/write access to an additional file or directory"
     )]
-    pub allow_write: Vec<PathBuf>,
+    pub(crate) allow_write: Vec<PathBuf>,
 
     #[arg(
         long,
         value_name = "NAME_OR_PATH",
         help = "Use a YAML config by name or path"
     )]
-    pub config: Option<PathBuf>,
+    pub(crate) config: Option<PathBuf>,
 
     #[arg(
         long,
         value_name = "PATH",
         help = "Use an explicit raw sandbox profile path"
     )]
-    pub profile: Option<PathBuf>,
+    pub(crate) profile: Option<PathBuf>,
 
     #[command(subcommand)]
-    pub command: Command,
+    pub(crate) command: Command,
 }
 
 #[derive(Debug, PartialEq, Eq, Subcommand)]
-pub enum Command {
+pub(crate) enum Command {
     /// Print the sandbox profile that would be loaded.
     PrintProfile,
 
@@ -61,12 +61,12 @@ pub enum Command {
 }
 
 #[derive(Debug, PartialEq, Eq, Args)]
-pub struct RunArgs {
+pub(crate) struct RunArgs {
     #[arg(
         long,
         help = "Print the final sandbox-exec command without executing it"
     )]
-    pub dry_run: bool,
+    pub(crate) dry_run: bool,
 
     #[arg(
         required = true,
@@ -74,7 +74,7 @@ pub struct RunArgs {
         trailing_var_arg = true,
         allow_hyphen_values = true
     )]
-    pub command: Vec<OsString>,
+    pub(crate) command: Vec<OsString>,
 }
 
 #[cfg(test)]

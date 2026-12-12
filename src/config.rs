@@ -40,7 +40,7 @@ struct AllowConfig {
     write: Vec<PathBuf>,
 }
 
-pub struct InvocationConfig {
+pub(crate) struct InvocationConfig {
     pub(crate) allow_env: Vec<EnvName>,
     pub(crate) profile: SandboxProfile,
     pub(crate) allow_read_paths: Vec<ResolvedAllowPath>,
@@ -52,7 +52,7 @@ enum ConfigSource {
     Config(SeatbeltConfig),
 }
 
-pub fn load_profile(
+pub(crate) fn load_profile(
     home: &Path,
     config_arg: Option<PathBuf>,
     profile_arg: Option<PathBuf>,
@@ -80,7 +80,7 @@ pub fn load_profile(
     }
 }
 
-pub fn load_invocation_config(
+pub(crate) fn load_invocation_config(
     home: &Path,
     config_arg: Option<PathBuf>,
     profile_arg: Option<PathBuf>,
@@ -468,7 +468,7 @@ allow:
 
         assert!(matches!(
             profile,
-            SandboxProfile::File(actual) if actual == expected.into_path_buf()
+            SandboxProfile::File(actual) if actual.as_path() == expected.as_path()
         ));
     }
 

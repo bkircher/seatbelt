@@ -25,7 +25,7 @@ struct RunConfig {
     command: Vec<OsString>,
 }
 
-pub fn run_cli(cli: cli::Cli) -> Result<()> {
+pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
     let home = required_env_path("HOME")?;
 
     match cli.command {
@@ -122,7 +122,7 @@ fn run(config: &RunConfig) -> Result<()> {
     exec_command(&final_command)
 }
 
-pub fn required_env_path(name: &str) -> Result<PathBuf> {
+fn required_env_path(name: &str) -> Result<PathBuf> {
     env::var_os(name)
         .map(PathBuf::from)
         .ok_or_else(|| eyre!("required environment variable is not set: {name}"))

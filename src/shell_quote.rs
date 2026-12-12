@@ -3,7 +3,7 @@ use std::{
     os::unix::ffi::OsStrExt,
 };
 
-pub fn shell_words(args: &[OsString]) -> String {
+pub(crate) fn shell_words(args: &[OsString]) -> String {
     args.iter()
         .map(|arg| shell_quote(arg.as_os_str()))
         .collect::<Vec<_>>()
