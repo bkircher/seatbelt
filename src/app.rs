@@ -10,7 +10,7 @@ use eyre::{Context, Result, bail, eyre};
 use crate::{
     allow_paths::{AllowAccess, is_overly_broad_directory, project_dir_redundancy_warnings},
     cli,
-    config::{InvocationConfig, load_invocation_config},
+    config::{InvocationConfig, load_invocation_config, load_profile},
     paths::CanonicalPathBuf,
     profile::print_profile,
     sandbox_exec::{ProcessEnv, SandboxContext, build_final_command, exec_command},
@@ -27,25 +27,34 @@ struct RunConfig {
 
 pub fn run_cli(cli: cli::Cli) -> Result<()> {
     let home = required_env_path("HOME")?;
-    let invocation = load_invocation_config(
-        &home,
-        cli.config,
-        cli.profile,
-        cli.allow_env,
-        cli.allow_read,
-        cli.allow_write,
-    )?;
 
     match cli.command {
         cli::Command::PrintProfile => {
-            print_profile(&invocation.profile).wrap_err("print-profile command failed")
+            let profile = load_profile(
+                &home,
+                cli.config,
+                cli.profile,
+                cli.allow_read,
+                cli.allow_write,
+            )?;
+            print_profile(&profile).wrap_err("print-profile command failed")
         }
-        cli::Command::Run(run_args) => run(&RunConfig {
-            invocation,
-            dry_run: run_args.dry_run,
-            command: run_args.command,
-        })
-        .wrap_err("run command failed"),
+        cli::Command::Run(run_args) => {
+            let invocation = load_invocation_config(
+                &home,
+                cli.config,
+                cli.profile,
+                cli.allow_env,
+                cli.allow_read,
+                cli.allow_write,
+            )?;
+            run(&RunConfig {
+                invocation,
+                dry_run: run_args.dry_run,
+                command: run_args.command,
+            })
+            .wrap_err("run command failed")
+        }
     }
 }
 

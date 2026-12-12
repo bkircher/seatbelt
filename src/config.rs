@@ -47,6 +47,39 @@ pub struct InvocationConfig {
     pub(crate) allow_write_paths: Vec<ResolvedAllowPath>,
 }
 
+enum ConfigSource {
+    Profile(PathBuf),
+    Config(SeatbeltConfig),
+}
+
+pub fn load_profile(
+    home: &Path,
+    config_arg: Option<PathBuf>,
+    profile_arg: Option<PathBuf>,
+    cli_allow_read: Vec<PathBuf>,
+    cli_allow_write: Vec<PathBuf>,
+) -> Result<SandboxProfile> {
+    match load_config_source(home, config_arg, profile_arg)? {
+        ConfigSource::Profile(profile) => {
+            let allow_read_paths = resolve_allow_paths(home, &cli_allow_read, AllowAccess::Read)?;
+            let allow_write_paths =
+                resolve_allow_paths(home, &cli_allow_write, AllowAccess::Write)?;
+            build_raw_profile(profile, &allow_read_paths, &allow_write_paths)
+        }
+        ConfigSource::Config(SeatbeltConfig { profiles, allow }) => {
+            let allow_read_paths =
+                merge_and_resolve_allow_paths(home, allow.read, cli_allow_read, AllowAccess::Read)?;
+            let allow_write_paths = merge_and_resolve_allow_paths(
+                home,
+                allow.write,
+                cli_allow_write,
+                AllowAccess::Write,
+            )?;
+            build_config_profile(home, &profiles, &allow_read_paths, &allow_write_paths)
+        }
+    }
+}
+
 pub fn load_invocation_config(
     home: &Path,
     config_arg: Option<PathBuf>,
@@ -55,29 +88,56 @@ pub fn load_invocation_config(
     cli_allow_read: Vec<PathBuf>,
     cli_allow_write: Vec<PathBuf>,
 ) -> Result<InvocationConfig> {
+    match load_config_source(home, config_arg, profile_arg)? {
+        ConfigSource::Profile(profile) => {
+            let allow_read_paths = resolve_allow_paths(home, &cli_allow_read, AllowAccess::Read)?;
+            let allow_write_paths =
+                resolve_allow_paths(home, &cli_allow_write, AllowAccess::Write)?;
+            let profile = build_raw_profile(profile, &allow_read_paths, &allow_write_paths)?;
+            Ok(InvocationConfig {
+                allow_env: cli_allow_env,
+                profile,
+                allow_read_paths,
+                allow_write_paths,
+            })
+        }
+        ConfigSource::Config(SeatbeltConfig { profiles, allow }) => {
+            let mut allow_env = allow.env;
+            allow_env.extend(cli_allow_env);
+
+            let allow_read_paths =
+                merge_and_resolve_allow_paths(home, allow.read, cli_allow_read, AllowAccess::Read)?;
+            let allow_write_paths = merge_and_resolve_allow_paths(
+                home,
+                allow.write,
+                cli_allow_write,
+                AllowAccess::Write,
+            )?;
+            let profile =
+                build_config_profile(home, &profiles, &allow_read_paths, &allow_write_paths)?;
+
+            Ok(InvocationConfig {
+                allow_env,
+                profile,
+                allow_read_paths,
+                allow_write_paths,
+            })
+        }
+    }
+}
+
+fn load_config_source(
+    home: &Path,
+    config_arg: Option<PathBuf>,
+    profile_arg: Option<PathBuf>,
+) -> Result<ConfigSource> {
     if config_arg.is_some() && profile_arg.is_some() {
         bail!("--profile cannot be used together with --config");
     }
 
     if let Some(profile) = profile_arg {
         let profile = canonicalize_existing_file(&profile, "sandbox profile not found")?;
-        let allow_read_paths = resolve_allow_paths(home, &cli_allow_read, AllowAccess::Read)?;
-        let allow_write_paths = resolve_allow_paths(home, &cli_allow_write, AllowAccess::Write)?;
-        let profile = if allow_read_paths.is_empty() && allow_write_paths.is_empty() {
-            SandboxProfile::File(profile)
-        } else {
-            SandboxProfile::Text(compose_import_profile(
-                &[profile],
-                &allow_read_paths,
-                &allow_write_paths,
-            )?)
-        };
-        return Ok(InvocationConfig {
-            allow_env: cli_allow_env,
-            profile,
-            allow_read_paths,
-            allow_write_paths,
-        });
+        return Ok(ConfigSource::Profile(profile));
     }
 
     let config_path = match config_arg {
@@ -88,30 +148,46 @@ pub fn load_invocation_config(
         )?,
     };
     let seatbelt_config = read_seatbelt_config(&config_path)?;
-    let SeatbeltConfig { profiles, allow } = seatbelt_config;
+    Ok(ConfigSource::Config(seatbelt_config))
+}
 
-    let mut allow_env = allow.env;
-    allow_env.extend(cli_allow_env);
+fn merge_and_resolve_allow_paths(
+    home: &Path,
+    mut config_paths: Vec<PathBuf>,
+    cli_paths: Vec<PathBuf>,
+    access: AllowAccess,
+) -> Result<Vec<ResolvedAllowPath>> {
+    config_paths.extend(cli_paths);
+    resolve_allow_paths(home, &config_paths, access)
+}
 
-    let mut allow_read_paths = allow.read;
-    allow_read_paths.extend(cli_allow_read);
-    let allow_read_paths = resolve_allow_paths(home, &allow_read_paths, AllowAccess::Read)?;
+fn build_raw_profile(
+    profile: PathBuf,
+    allow_read_paths: &[ResolvedAllowPath],
+    allow_write_paths: &[ResolvedAllowPath],
+) -> Result<SandboxProfile> {
+    if allow_read_paths.is_empty() && allow_write_paths.is_empty() {
+        return Ok(SandboxProfile::File(profile));
+    }
 
-    let mut allow_write_paths = allow.write;
-    allow_write_paths.extend(cli_allow_write);
-    let allow_write_paths = resolve_allow_paths(home, &allow_write_paths, AllowAccess::Write)?;
-
-    let profile_root = home.join(PROFILES_SUFFIX);
-    let mut profile_text = compose_profile(&profile_root, &profiles)?;
-    append_allow_paths(&mut profile_text, &allow_read_paths, AllowAccess::Read)?;
-    append_allow_paths(&mut profile_text, &allow_write_paths, AllowAccess::Write)?;
-
-    Ok(InvocationConfig {
-        allow_env,
-        profile: SandboxProfile::Text(profile_text),
+    Ok(SandboxProfile::Text(compose_import_profile(
+        &[profile],
         allow_read_paths,
         allow_write_paths,
-    })
+    )?))
+}
+
+fn build_config_profile(
+    home: &Path,
+    profiles: &[PathBuf],
+    allow_read_paths: &[ResolvedAllowPath],
+    allow_write_paths: &[ResolvedAllowPath],
+) -> Result<SandboxProfile> {
+    let profile_root = home.join(PROFILES_SUFFIX);
+    let mut profile_text = compose_profile(&profile_root, profiles)?;
+    append_allow_paths(&mut profile_text, allow_read_paths, AllowAccess::Read)?;
+    append_allow_paths(&mut profile_text, allow_write_paths, AllowAccess::Write)?;
+    Ok(SandboxProfile::Text(profile_text))
 }
 
 fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<PathBuf> {
@@ -176,7 +252,7 @@ allow:
   env:
     - ATLASSIAN_API_TOKEN
   read:
-    - ~/src/pi
+    - ~/src/foo
     - docs
   write:
     - dist
@@ -191,7 +267,7 @@ allow:
         assert_eq!(config.allow.env, vec![env_name("ATLASSIAN_API_TOKEN")]);
         assert_eq!(
             config.allow.read,
-            vec![PathBuf::from("~/src/pi"), PathBuf::from("docs")]
+            vec![PathBuf::from("~/src/foo"), PathBuf::from("docs")]
         );
         assert_eq!(
             config.allow.write,
@@ -360,6 +436,81 @@ allow:
         assert!(profile_text_excludes(
             &invocation.profile,
             &format!("(subpath \"{}\")", expected_cli_write_file.display())
+        ));
+    }
+
+    #[test]
+    fn load_profile_rejects_config_and_profile_together() {
+        let result = load_profile(
+            Path::new("/Users/alice"),
+            Some(PathBuf::from("acme")),
+            Some(PathBuf::from("raw.sb")),
+            vec![],
+            vec![],
+        );
+
+        assert_eq!(
+            result.err().map(|error| error.to_string()),
+            Some("--profile cannot be used together with --config".to_owned())
+        );
+    }
+
+    #[test]
+    fn load_profile_returns_raw_file_without_allow_paths() {
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        let raw_profile = temp.path().join("raw.sb");
+        create_dir_all(&home);
+        write_file(&raw_profile, "(version 1)\n");
+        let expected = canonicalized(&raw_profile, "failed to resolve expected raw profile");
+
+        let profile = must(load_profile(&home, None, Some(raw_profile), vec![], vec![]));
+
+        assert!(matches!(
+            profile,
+            SandboxProfile::File(actual) if actual == expected.into_path_buf()
+        ));
+    }
+
+    #[test]
+    fn load_profile_composes_config_with_allow_paths() {
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        let profile_dir = home.join(PROFILES_SUFFIX);
+        let config_read_dir = home.join("docs");
+        let cli_write_file = temp.path().join("output.log");
+        create_dir_all(&profile_dir);
+        create_dir_all(&config_read_dir);
+        write_file(&cli_write_file, "existing\n");
+        write_file(profile_dir.join("base.sb"), "; base profile\n");
+        write_file(
+            home.join(CONFIGS_SUFFIX).join("pi.yaml"),
+            "profiles:\n  - base.sb\nallow:\n  env:\n    - TOKEN\n  read:\n    - ~/docs\n",
+        );
+
+        let profile = must(load_profile(
+            &home,
+            Some(PathBuf::from("pi")),
+            None,
+            vec![],
+            vec![cli_write_file.clone()],
+        ));
+        let expected_read_dir = canonicalized(
+            config_read_dir,
+            "failed to resolve expected allow-read directory",
+        );
+        let expected_write_file = canonicalized(
+            cli_write_file,
+            "failed to resolve expected allow-write file",
+        );
+
+        assert!(profile_text_contains(
+            &profile,
+            &format!("(subpath \"{}\")", expected_read_dir.display())
+        ));
+        assert!(profile_text_contains(
+            &profile,
+            &format!("(literal \"{}\")", expected_write_file.display())
         ));
     }
 }

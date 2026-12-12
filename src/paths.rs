@@ -35,12 +35,6 @@ impl CanonicalPathBuf {
     }
 }
 
-impl AsRef<Path> for CanonicalPathBuf {
-    fn as_ref(&self) -> &Path {
-        self.as_path()
-    }
-}
-
 pub fn expand_home_path(home: &Path, path: &Path) -> PathBuf {
     if path == Path::new("~") {
         return home.to_path_buf();
