@@ -12,6 +12,11 @@ profiles:
    - tools/plannotator.sb
 
 allow:
+  write:
+    - ~/src/earendil-works/pi
+    - ~/.pi/agent
+    - ~/src/pi-web-tools
+    - ~/src/pi-save-md
+    - ~/src/pi-nested-agents-md
   read:
-    - ~/src/pi
     - ~/src/obscura

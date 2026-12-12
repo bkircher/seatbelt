@@ -17,7 +17,7 @@
 (define pi-config (string-append home-dir "/.pi/agent"))
 
 (allow file-read* (subpath pi-config))
-(allow file-read* (subpath (string-append home-dir "/src/pi")))
+(allow file-read* (subpath (string-append home-dir "/src/earendil-works/pi")))
 
 ; web_fetch and web_search tools
 (allow file-read* (subpath (string-append home-dir "/src/pi-web-tools")))
