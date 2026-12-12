@@ -2,6 +2,7 @@ use eyre::{Context, Result};
 
 mod allow_paths;
 mod app;
+mod capability;
 mod cli;
 mod config;
 mod env_name;

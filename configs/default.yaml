@@ -1,14 +1,14 @@
-profiles:
-   - base.sb
-   - homebrew.sb
-   - no-docker.sb
-   - project.sb
-   - tools/ssh.sb
-   - tools/git.sb
-   - tools/open.sb
-   - tools/gh.sb
-   - tools/cargo.sb
-   - tools/python.sb
-   - tools/nvim.sb
-   - tools/plannotator.sb
-   - agents/pi.sb
+# Example ~/.config/seatbelt/default.yaml for a Pi development environment.
+# Only enable the capabilities you need. This file is not installed automatically.
+capabilities:
+  - homebrew
+  - ssh
+  - git
+  - open
+  - gh
+  - keychain-read
+  - cargo
+  - python
+  - nvim
+  - plannotator
+  - pi

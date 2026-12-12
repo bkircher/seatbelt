@@ -1,0 +1,19 @@
+; keychain.sb
+; Login Keychain read/write access for OAuth token storage (pup, pas-cli).
+; SBPL cannot restrict this grant to a particular item or application.
+(define user-keychains-dir (string-append home-dir "/Library/Keychains"))
+(allow file-read* file-write*
+    (literal user-keychains-dir)
+    (subpath user-keychains-dir))
+
+(allow mach-lookup
+    (global-name "com.apple.SecurityServer")
+    (global-name "com.apple.securityd.xpc"))
+
+; Security.framework observes keychain/database change notifications while
+; checking for stored credentials.
+(allow ipc-posix-shm-read-data ipc-posix-shm-write-data ipc-posix-shm-write-create
+    (ipc-posix-name "com.apple.AppleDatabaseChanged"))
+
+(allow file-read*
+    (regex "^/private/var/db/mds/messages/([0-9]+/)?se_SecurityMessages$"))

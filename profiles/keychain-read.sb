@@ -1,0 +1,4 @@
+; keychain-read.sb
+; Read access and SecurityServer lookup for credential helpers such as gh.
+(allow file-read* (subpath (string-append home-dir "/Library/Keychains")))
+(allow mach-lookup (global-name "com.apple.SecurityServer"))

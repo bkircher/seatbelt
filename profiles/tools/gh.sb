@@ -4,8 +4,6 @@
 ; this or switch to Keychain-backed auth.
 (allow file-read*
     (literal (string-append home-dir "/.config/gh/config.yml"))
-    (literal (string-append home-dir "/.config/gh/hosts.yml"))
-    (subpath (string-append home-dir "/Library/Keychains")))
+    (literal (string-append home-dir "/.config/gh/hosts.yml")))
 
-; Allow GitHub CLI to access Keychain-backed credentials.
-(allow mach-lookup (global-name "com.apple.SecurityServer"))
+; Keychain-backed credentials also need the keychain-read capability.

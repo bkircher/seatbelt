@@ -1,12 +1,10 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeSet, fs};
 
 use eyre::{Context, Result, bail};
 
 use crate::{
     allow_paths::{AllowAccess, ResolvedAllowPath},
+    capability::Capability,
     paths::CanonicalPathBuf,
 };
 
@@ -16,21 +14,40 @@ pub(crate) enum SandboxProfile {
 }
 
 pub(crate) fn compose_profile(
-    profile_root: &Path,
-    profiles: &[PathBuf],
+    capabilities: &BTreeSet<Capability>,
     allow_read_paths: &[ResolvedAllowPath],
     allow_write_paths: &[ResolvedAllowPath],
 ) -> Result<String> {
-    if profiles.is_empty() {
-        bail!("config must contain at least one profile");
+    let mut profile = String::from(include_str!("../profiles/base.sb"));
+    for capability in capabilities {
+        profile.push('\n');
+        profile.push_str(capability.profile());
+    }
+    append_allow_paths(&mut profile, allow_read_paths, AllowAccess::Read)?;
+    append_allow_paths(&mut profile, allow_write_paths, AllowAccess::Write)?;
+
+    // Apply project protections and opt-out restrictions after broad grants
+    // such as Homebrew reads, network access and additional writable paths.
+    profile.push('\n');
+    profile.push_str(include_str!("../profiles/project.sb"));
+    for (capability, restriction) in [
+        (
+            Capability::AzureCli,
+            include_str!("../profiles/no-azure-cli.sb"),
+        ),
+        (
+            Capability::Kubectl,
+            include_str!("../profiles/no-kubectl.sb"),
+        ),
+        (Capability::Docker, include_str!("../profiles/no-docker.sb")),
+    ] {
+        if !capabilities.contains(&capability) {
+            profile.push('\n');
+            profile.push_str(restriction);
+        }
     }
 
-    let imports = profiles
-        .iter()
-        .map(|profile_fragment| resolve_profile_fragment(profile_root, profile_fragment))
-        .collect::<Result<Vec<_>>>()?;
-
-    compose_import_profile(&imports, allow_read_paths, allow_write_paths)
+    Ok(profile)
 }
 
 pub(crate) fn compose_import_profile(
@@ -81,24 +98,6 @@ fn append_allow_paths(
     Ok(())
 }
 
-fn resolve_profile_fragment(
-    profile_root: &Path,
-    profile_fragment: &Path,
-) -> Result<CanonicalPathBuf> {
-    if profile_fragment.is_absolute() {
-        bail!(
-            "profile entries must be relative to {}: {}",
-            profile_root.display(),
-            profile_fragment.display()
-        );
-    }
-
-    CanonicalPathBuf::existing_file(
-        &profile_root.join(profile_fragment),
-        "profile fragment not found",
-    )
-}
-
 fn sbpl_path_literal(path: &CanonicalPathBuf) -> Result<String> {
     let Some(path) = path.to_str() else {
         bail!("profile path is not valid UTF-8: {}", path.display());
@@ -133,22 +132,6 @@ pub(crate) fn print_profile(profile: &SandboxProfile) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{allow_paths::resolve_allow_paths, test_support::*};
-
-    #[test]
-    fn rejects_absolute_profile_entries_in_config() {
-        let result = resolve_profile_fragment(
-            Path::new("/Users/alice/.config/seatbelt/profiles"),
-            Path::new("/tmp/profile.sb"),
-        );
-
-        assert_eq!(
-            result.err().map(|error| error.to_string()),
-            Some(
-                "profile entries must be relative to /Users/alice/.config/seatbelt/profiles: /tmp/profile.sb"
-                    .to_owned()
-            )
-        );
-    }
 
     #[test]
     fn compose_import_profile_appends_allow_read_paths() {
@@ -264,58 +247,40 @@ mod tests {
     }
 
     #[test]
-    fn compose_profile_rejects_empty_profiles() {
-        let result = compose_profile(Path::new("/profiles"), &[], &[], &[]);
+    fn empty_capability_set_keeps_project_access_and_baseline_restrictions() {
+        let capabilities = BTreeSet::new();
 
-        assert_eq!(
-            result.err().map(|error| error.to_string()),
-            Some("config must contain at least one profile".to_owned())
-        );
+        let profile = must(compose_profile(&capabilities, &[], &[]));
+
+        assert_eq!(profile.matches("(version 1)").count(), 1);
+        assert!(profile.contains("(deny default)"));
+        assert!(profile.contains("(subpath project-dir)"));
+        assert!(profile.contains("(deny file-read* file-write* file-ioctl network-outbound"));
+        assert!(profile.contains("/opt/homebrew/Cellar/azure-cli"));
+        assert!(profile.contains("/usr/local/bin/kubectl"));
+        assert!(!profile.contains("/.gitconfig"));
     }
 
     #[test]
-    fn compose_profile_resolves_fragments_and_appends_allow_paths() {
-        let temp = temp_dir();
-        let home = canonicalized(temp.path(), "failed to resolve home");
-        let profile_root = home.join("profiles");
-        let zshrc = home.join(".zshrc");
-        let dist = home.join("dist");
-        create_dir_all(&profile_root.join("agents"));
-        write_file(profile_root.join("base.sb"), "; base\n");
-        write_file(profile_root.join("agents/pi.sb"), "; pi\n");
-        write_file(&zshrc, "");
-        create_dir_all(&dist);
-        let read_paths = must(resolve_allow_paths(&home, &[zshrc], AllowAccess::Read));
-        let write_paths = must(resolve_allow_paths(&home, &[dist], AllowAccess::Write));
+    fn docker_replaces_the_socket_restriction_without_lifting_other_restrictions() {
+        let capabilities = BTreeSet::from([Capability::Docker]);
 
-        let actual = must(compose_profile(
-            &profile_root,
-            &[PathBuf::from("base.sb"), PathBuf::from("agents/pi.sb")],
-            &read_paths,
-            &write_paths,
-        ));
+        let profile = must(compose_profile(&capabilities, &[], &[]));
 
-        assert_eq!(
-            actual,
-            format!(
-                r#"(version 1)
+        assert!(profile.contains("(allow file-read* file-write* file-ioctl network-outbound"));
+        assert!(!profile.contains("(deny file-read* file-write* file-ioctl network-outbound"));
+        assert!(profile.contains("/opt/homebrew/Cellar/azure-cli"));
+        assert!(profile.contains("/usr/local/bin/kubectl"));
+    }
 
-(import "{home}/profiles/base.sb")
-(import "{home}/profiles/agents/pi.sb")
+    #[test]
+    fn keychain_access_is_independent_of_tool_configuration() {
+        let tools = BTreeSet::from([Capability::Gh, Capability::Pup, Capability::PasCli]);
 
-; Additional read-only paths from allow.read/--allow-read
-(allow file-read*
-    (literal "{home}/.zshrc")
-)
+        let profile = must(compose_profile(&tools, &[], &[]));
 
-; Additional read/write paths from allow.write/--allow-write
-(allow file-read* file-write*
-    (literal "{home}/dist")
-    (subpath "{home}/dist")
-)
-"#,
-                home = home.display()
-            )
-        );
+        assert!(profile.contains("/.config/gh/hosts.yml"));
+        assert!(!profile.contains("com.apple.SecurityServer"));
+        assert!(!profile.contains("/Library/Keychains"));
     }
 }

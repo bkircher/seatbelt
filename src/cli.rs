@@ -1,8 +1,8 @@
 use std::{env, ffi::OsString, path::PathBuf};
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 
-use crate::env_name::EnvName;
+use crate::{capability::Capability, env_name::EnvName};
 
 #[derive(Debug, PartialEq, Eq, Parser)]
 #[command(
@@ -12,6 +12,25 @@ use crate::env_name::EnvName;
     arg_required_else_help = true
 )]
 pub(crate) struct Cli {
+    #[command(flatten)]
+    pub(crate) policy: PolicyArgs,
+
+    #[command(subcommand)]
+    pub(crate) command: Command,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Args)]
+pub(crate) struct PolicyArgs {
+    #[arg(
+        long,
+        conflicts_with = "profile",
+        value_delimiter = ',',
+        value_name = "CAPABILITY",
+        hide_possible_values = true,
+        help = "Add capabilities for this invocation (see 'seatbelt capabilities')"
+    )]
+    pub(crate) with: Vec<Capability>,
+
     #[arg(
         long = "allow-env",
         value_name = "NAME",
@@ -36,8 +55,8 @@ pub(crate) struct Cli {
     #[arg(
         long,
         conflicts_with = "profile",
-        value_name = "NAME_OR_PATH",
-        help = "Use a YAML config by name or path"
+        value_name = "PATH",
+        help = "Use this YAML file instead of discovering a configuration"
     )]
     pub(crate) config: Option<PathBuf>,
 
@@ -47,13 +66,16 @@ pub(crate) struct Cli {
         help = "Use an explicit raw sandbox profile path"
     )]
     pub(crate) profile: Option<PathBuf>,
-
-    #[command(subcommand)]
-    pub(crate) command: Command,
 }
 
 #[derive(Debug, PartialEq, Eq, Subcommand)]
 pub(crate) enum Command {
+    /// Create sb.yaml at the project root using your current defaults.
+    Init,
+
+    /// List the available capabilities.
+    Capabilities,
+
     /// Print the sandbox profile that would be loaded.
     PrintProfile,
 
@@ -82,6 +104,15 @@ pub(crate) fn parse() -> Cli {
     try_parse_from(env::args_os()).unwrap_or_else(|error| error.exit())
 }
 
+pub(crate) fn print_capabilities() {
+    for value in Capability::value_variants()
+        .iter()
+        .filter_map(ValueEnum::to_possible_value)
+    {
+        println!("{}", value.get_name());
+    }
+}
+
 fn try_parse_from<I, T>(args: I) -> Result<Cli, clap::Error>
 where
     I: IntoIterator<Item = T>,
@@ -89,13 +120,19 @@ where
 {
     let cli = Cli::try_parse_from(args)?;
     match cli.command {
-        Command::PrintProfile if !cli.allow_env.is_empty() => {
+        Command::Init | Command::Capabilities if cli.policy != PolicyArgs::default() => {
+            return Err(Cli::command().error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "policy options can only be used with 'run' or 'print-profile'",
+            ));
+        }
+        Command::PrintProfile if !cli.policy.allow_env.is_empty() => {
             return Err(Cli::command().error(
                 clap::error::ErrorKind::ArgumentConflict,
                 "the argument '--allow-env <NAME>' cannot be used with 'print-profile'",
             ));
         }
-        Command::PrintProfile | Command::Run(_) => {}
+        _ => {}
     }
 
     Ok(cli)
@@ -119,6 +156,7 @@ mod tests {
         ]));
 
         let actual_names = actual
+            .policy
             .allow_env
             .iter()
             .map(EnvName::as_str)
@@ -149,7 +187,7 @@ mod tests {
         ]));
 
         assert_eq!(
-            actual.allow_read,
+            actual.policy.allow_read,
             vec![PathBuf::from("docs"), PathBuf::from("/opt/shared")]
         );
     }
@@ -167,8 +205,39 @@ mod tests {
         ]));
 
         assert_eq!(
-            actual.allow_write,
+            actual.policy.allow_write,
             vec![PathBuf::from("dist"), PathBuf::from("/opt/output")]
+        );
+    }
+
+    #[test]
+    fn rejects_capabilities_with_a_raw_profile() {
+        let args = [
+            "seatbelt",
+            "--with",
+            "ssh",
+            "--profile",
+            "raw.sb",
+            "print-profile",
+        ];
+
+        let result = try_parse_from(args);
+
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(clap::error::ErrorKind::ArgumentConflict)
+        );
+    }
+
+    #[test]
+    fn rejects_one_run_grants_for_init() {
+        let args = ["seatbelt", "--allow-read", "docs", "init"];
+
+        let result = try_parse_from(args);
+
+        assert_eq!(
+            result.err().map(|error| error.kind()),
+            Some(clap::error::ErrorKind::ArgumentConflict)
         );
     }
 
@@ -243,10 +312,10 @@ mod tests {
             "print-profile",
         ]));
 
-        assert_eq!(actual.allow_env, Vec::<EnvName>::new());
-        assert_eq!(actual.config, Some(PathBuf::from("acme")));
-        assert_eq!(actual.allow_read, vec![PathBuf::from("docs")]);
-        assert_eq!(actual.allow_write, vec![PathBuf::from("dist")]);
+        assert_eq!(actual.policy.allow_env, Vec::<EnvName>::new());
+        assert_eq!(actual.policy.config, Some(PathBuf::from("acme")));
+        assert_eq!(actual.policy.allow_read, vec![PathBuf::from("docs")]);
+        assert_eq!(actual.policy.allow_write, vec![PathBuf::from("dist")]);
         assert_eq!(actual.command, Command::PrintProfile);
     }
 }

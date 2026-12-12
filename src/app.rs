@@ -10,7 +10,7 @@ use eyre::{Context, Result, bail, eyre};
 use crate::{
     allow_paths::{AllowAccess, is_overly_broad_directory, project_dir_redundancy_warnings},
     cli,
-    config::{InvocationConfig, load_invocation_config},
+    config::{self, load_invocation_config},
     paths::CanonicalPathBuf,
     profile::print_profile,
     sandbox_exec::{ProcessEnv, SandboxContext, build_final_command, exec_command},
@@ -20,39 +20,32 @@ use crate::{
 const REQUIRED_TMPDIR_PREFIX: &str = "/private/var/folders";
 
 pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
-    if matches!(cli.command, cli::Command::PrintProfile) && !cli.allow_env.is_empty() {
-        bail!("--allow-env cannot be used with print-profile");
-    }
-
-    let home = required_env_path("HOME")?;
-    let invocation = load_invocation_config(
-        &home,
-        cli.config,
-        cli.profile,
-        cli.allow_env,
-        cli.allow_read,
-        cli.allow_write,
-    )?;
-
     match cli.command {
+        cli::Command::Capabilities => {
+            cli::print_capabilities();
+            Ok(())
+        }
+        cli::Command::Init => {
+            let (home, project_dir) = project_paths()?;
+            let path = config::init(&home, &project_dir)?;
+            println!("Created {}", path.display());
+            Ok(())
+        }
         cli::Command::PrintProfile => {
+            let (home, project_dir) = project_paths()?;
+            let invocation = load_invocation_config(&home, &project_dir, cli.policy)?;
             print_profile(&invocation.profile).wrap_err("print-profile command failed")
         }
         cli::Command::Run(run_args) => {
-            run(invocation, run_args.dry_run, &run_args.command).wrap_err("run command failed")
+            run(cli.policy, run_args.dry_run, &run_args.command).wrap_err("run command failed")
         }
     }
 }
 
-fn run(invocation: InvocationConfig, dry_run: bool, command: &[OsString]) -> Result<()> {
+fn project_paths() -> Result<(CanonicalPathBuf, CanonicalPathBuf)> {
     let home = required_env_path("HOME")?;
     let resolved_home = CanonicalPathBuf::new(&home)
         .wrap_err_with(|| format!("failed to resolve HOME: {}", home.display()))?;
-    let users_dir = resolved_home
-        .parent()
-        .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?;
-    let resolved_users_dir = CanonicalPathBuf::new(users_dir)
-        .wrap_err_with(|| format!("failed to resolve users directory: {}", users_dir.display()))?;
     let current_dir = env::current_dir().wrap_err("failed to read current directory")?;
     let mut project_dir = CanonicalPathBuf::new(&current_dir).wrap_err_with(|| {
         format!(
@@ -69,6 +62,18 @@ fn run(invocation: InvocationConfig, dry_run: bool, command: &[OsString]) -> Res
     if is_overly_broad_directory(&resolved_home, &project_dir)? {
         bail!("project directory is too broad: {}", project_dir.display());
     }
+
+    Ok((resolved_home, project_dir))
+}
+
+fn run(policy: cli::PolicyArgs, dry_run: bool, command: &[OsString]) -> Result<()> {
+    let (resolved_home, project_dir) = project_paths()?;
+    let invocation = load_invocation_config(&resolved_home, &project_dir, policy)?;
+    let users_dir = resolved_home
+        .parent()
+        .ok_or_else(|| eyre!("resolved HOME has no parent: {}", resolved_home.display()))?;
+    let resolved_users_dir = CanonicalPathBuf::new(users_dir)
+        .wrap_err_with(|| format!("failed to resolve users directory: {}", users_dir.display()))?;
 
     for warning in project_dir_redundancy_warnings(
         AllowAccess::Read,
@@ -92,6 +97,7 @@ fn run(invocation: InvocationConfig, dry_run: bool, command: &[OsString]) -> Res
 
     let sandbox_context = SandboxContext {
         profile: invocation.profile,
+        forward_ssh_auth_sock: invocation.forward_ssh_auth_sock,
         resolved_users_dir,
         resolved_home,
         project_dir,
@@ -174,25 +180,6 @@ mod tests {
         assert_eq!(
             result.err().map(|error| error.to_string()),
             Some("TMPDIR must resolve under /private/var/folders: /private/tmp".to_owned())
-        );
-    }
-
-    #[test]
-    fn run_cli_rejects_allow_env_for_print_profile() {
-        let cli = cli::Cli {
-            allow_env: vec![env_name("TOKEN")],
-            allow_read: vec![],
-            allow_write: vec![],
-            config: None,
-            profile: None,
-            command: cli::Command::PrintProfile,
-        };
-
-        let result = run_cli(cli);
-
-        assert_eq!(
-            result.err().map(|error| error.to_string()),
-            Some("--allow-env cannot be used with print-profile".to_owned())
         );
     }
 }

@@ -1,5 +1,8 @@
 use std::{
+    collections::BTreeSet,
     fs,
+    io::{ErrorKind, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -8,20 +11,22 @@ use serde::Deserialize;
 
 use crate::{
     allow_paths::{AllowAccess, ResolvedAllowPath, resolve_allow_paths},
+    capability::Capability,
+    cli::PolicyArgs,
     env_name::EnvName,
     paths::CanonicalPathBuf,
     profile::{SandboxProfile, compose_import_profile, compose_profile},
 };
 
+const PROJECT_CONFIG: &str = "sb.yaml";
 const DEFAULT_CONFIG_SUFFIX: &str = ".config/seatbelt/default.yaml";
-const CONFIGS_SUFFIX: &str = ".config/seatbelt";
-const PROFILES_SUFFIX: &str = ".config/seatbelt/profiles";
+const MINIMAL_CONFIG: &str = "capabilities: []\n";
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeatbeltConfig {
     #[serde(default)]
-    profiles: Vec<PathBuf>,
+    capabilities: BTreeSet<Capability>,
 
     #[serde(default)]
     allow: AllowConfig,
@@ -42,67 +47,74 @@ struct AllowConfig {
 
 pub(crate) struct InvocationConfig {
     pub(crate) allow_env: Vec<EnvName>,
+    pub(crate) forward_ssh_auth_sock: bool,
     pub(crate) profile: SandboxProfile,
     pub(crate) allow_read_paths: Vec<ResolvedAllowPath>,
     pub(crate) allow_write_paths: Vec<ResolvedAllowPath>,
 }
 
-enum ProfileSource {
-    Raw(CanonicalPathBuf),
-    Fragments(Vec<PathBuf>),
+pub(crate) fn init(home: &Path, project_dir: &Path) -> Result<PathBuf> {
+    let path = project_dir.join(PROJECT_CONFIG);
+    let (_, yaml) = default_config(home)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .wrap_err_with(|| format!("failed to create project config: {}", path.display()))?;
+    file.write_all(yaml.as_bytes())
+        .wrap_err_with(|| format!("failed to write project config: {}", path.display()))?;
+    Ok(path)
 }
 
 pub(crate) fn load_invocation_config(
     home: &Path,
-    config_arg: Option<PathBuf>,
-    profile_arg: Option<PathBuf>,
-    cli_allow_env: Vec<EnvName>,
-    cli_allow_read: Vec<PathBuf>,
-    cli_allow_write: Vec<PathBuf>,
+    project_dir: &Path,
+    options: PolicyArgs,
 ) -> Result<InvocationConfig> {
-    let (source, mut allow) = load_config_source(home, config_arg, profile_arg)?;
-    allow.env.extend(cli_allow_env);
-    allow.read.extend(cli_allow_read);
-    allow.write.extend(cli_allow_write);
+    let SeatbeltConfig {
+        mut capabilities,
+        mut allow,
+    } = if options.profile.is_some() {
+        SeatbeltConfig::default()
+    } else {
+        load_config(home, project_dir, options.config.as_deref())?
+    };
+
+    // YAML paths are relative to the project, even in a subdirectory. CLI
+    // arguments retain their usual working-directory-relative semantics.
+    for path in allow.read.iter_mut().chain(&mut allow.write) {
+        if path.is_relative() && !path.starts_with("~") {
+            *path = project_dir.join(&*path);
+        }
+    }
+    capabilities.extend(options.with);
+    allow.env.extend(options.allow_env);
+    allow.read.extend(options.allow_read);
+    allow.write.extend(options.allow_write);
 
     let allow_read_paths = resolve_allow_paths(home, &allow.read, AllowAccess::Read)?;
     let allow_write_paths = resolve_allow_paths(home, &allow.write, AllowAccess::Write)?;
-    let profile = match source {
-        ProfileSource::Raw(profile) => {
-            build_raw_profile(profile, &allow_read_paths, &allow_write_paths)?
-        }
-        ProfileSource::Fragments(profiles) => {
-            build_config_profile(home, &profiles, &allow_read_paths, &allow_write_paths)?
-        }
+    let forward_ssh_auth_sock =
+        options.profile.is_some() || capabilities.contains(&Capability::Ssh);
+    let profile = if let Some(path) = options.profile {
+        let profile = CanonicalPathBuf::existing_file(&path, "sandbox profile not found")?;
+        build_raw_profile(profile, &allow_read_paths, &allow_write_paths)?
+    } else {
+        SandboxProfile::Text(compose_profile(
+            &capabilities,
+            &allow_read_paths,
+            &allow_write_paths,
+        )?)
     };
 
     Ok(InvocationConfig {
         allow_env: allow.env,
+        forward_ssh_auth_sock,
         profile,
         allow_read_paths,
         allow_write_paths,
     })
-}
-
-fn load_config_source(
-    home: &Path,
-    config_arg: Option<PathBuf>,
-    profile_arg: Option<PathBuf>,
-) -> Result<(ProfileSource, AllowConfig)> {
-    if let Some(profile) = profile_arg {
-        let profile = CanonicalPathBuf::existing_file(&profile, "sandbox profile not found")?;
-        return Ok((ProfileSource::Raw(profile), AllowConfig::default()));
-    }
-
-    let config_path = match config_arg {
-        Some(config_arg) => resolve_config_path(home, &config_arg)?,
-        None => CanonicalPathBuf::existing_file(
-            &home.join(DEFAULT_CONFIG_SUFFIX),
-            "default config file not found",
-        )?,
-    };
-    let SeatbeltConfig { profiles, allow } = read_seatbelt_config(&config_path)?;
-    Ok((ProfileSource::Fragments(profiles), allow))
 }
 
 fn build_raw_profile(
@@ -121,68 +133,49 @@ fn build_raw_profile(
     )?))
 }
 
-fn build_config_profile(
-    home: &Path,
-    profiles: &[PathBuf],
-    allow_read_paths: &[ResolvedAllowPath],
-    allow_write_paths: &[ResolvedAllowPath],
-) -> Result<SandboxProfile> {
-    let profile_root = home.join(PROFILES_SUFFIX);
-    Ok(SandboxProfile::Text(compose_profile(
-        &profile_root,
-        profiles,
-        allow_read_paths,
-        allow_write_paths,
-    )?))
+fn load_config(home: &Path, project_dir: &Path, explicit: Option<&Path>) -> Result<SeatbeltConfig> {
+    if let Some(path) = explicit {
+        return Ok(read_config(path)?.0);
+    }
+    let project = project_dir.join(PROJECT_CONFIG);
+    if config_present(&project)? {
+        return Ok(read_config(&project)?.0);
+    }
+    Ok(default_config(home)?.0)
 }
 
-fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<CanonicalPathBuf> {
-    if config_arg.is_file() {
-        return CanonicalPathBuf::new(config_arg)
-            .wrap_err_with(|| format!("failed to resolve config path: {}", config_arg.display()));
+fn default_config(home: &Path) -> Result<(SeatbeltConfig, String)> {
+    let path = home.join(DEFAULT_CONFIG_SUFFIX);
+    if config_present(&path)? {
+        return read_config(&path);
     }
+    Ok((SeatbeltConfig::default(), MINIMAL_CONFIG.to_owned()))
+}
 
-    if config_arg.is_absolute() {
-        bail!("config file not found: {}", config_arg.display());
-    }
-
-    let config_dir = home.join(CONFIGS_SUFFIX);
-    let candidates = config_path_candidates(&config_dir, config_arg);
-    for candidate in &candidates {
-        if candidate.is_file() {
-            return CanonicalPathBuf::new(candidate).wrap_err_with(|| {
-                format!("failed to resolve config path: {}", candidate.display())
-            });
+// Only a missing directory entry permits fallback. A broken symlink, invalid
+// configuration or unreadable file must not select a different policy.
+fn config_present(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => {
+            Err(error).wrap_err_with(|| format!("failed to inspect config: {}", path.display()))
         }
     }
-
-    let checked = candidates
-        .iter()
-        .map(|candidate| candidate.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
-    bail!(
-        "config file not found: {} (checked: {checked})",
-        config_arg.display()
-    );
 }
 
-fn config_path_candidates(config_dir: &Path, config_arg: &Path) -> Vec<PathBuf> {
-    if config_arg.extension().is_some() {
-        return vec![config_dir.join(config_arg)];
+// Keep the original text so init can preserve comments and formatting.
+fn read_config(path: &Path) -> Result<(SeatbeltConfig, String)> {
+    let metadata = fs::metadata(path)
+        .wrap_err_with(|| format!("failed to inspect config file: {}", path.display()))?;
+    if !metadata.is_file() {
+        bail!("config is not a regular file: {}", path.display());
     }
-
-    vec![
-        config_dir.join(config_arg).with_extension("yaml"),
-        config_dir.join(config_arg).with_extension("yml"),
-    ]
-}
-
-fn read_seatbelt_config(path: &Path) -> Result<SeatbeltConfig> {
     let contents = fs::read_to_string(path)
         .wrap_err_with(|| format!("failed to read config file: {}", path.display()))?;
-    yaml_serde::from_str(&contents)
-        .wrap_err_with(|| format!("failed to parse config file: {}", path.display()))
+    let config = yaml_serde::from_str(&contents)
+        .wrap_err_with(|| format!("failed to parse config file: {}", path.display()))?;
+    Ok((config, contents))
 }
 
 #[cfg(test)]
@@ -191,52 +184,67 @@ mod tests {
     use crate::test_support::*;
 
     #[test]
-    fn parses_seatbelt_config_yaml() {
-        let config: SeatbeltConfig = must(yaml_serde::from_str(
-            r"
-profiles:
-  - base.sb
-  - agents/pi.sb
-allow:
-  env:
-    - ATLASSIAN_API_TOKEN
-  read:
-    - ~/src/foo
-    - docs
-  write:
-    - dist
-    - ~/tmp/output
-",
+    fn no_configuration_uses_the_baseline_without_forwarding_the_ssh_socket() {
+        let temp = temp_dir();
+        let home = temp.path();
+        let project = home.join("project");
+        create_dir_all(&project);
+
+        let invocation = must(load_invocation_config(
+            home,
+            &project,
+            PolicyArgs::default(),
         ));
 
-        assert_eq!(
-            config.profiles,
-            vec![PathBuf::from("base.sb"), PathBuf::from("agents/pi.sb")]
-        );
-        assert_eq!(config.allow.env, vec![env_name("ATLASSIAN_API_TOKEN")]);
-        assert_eq!(
-            config.allow.read,
-            vec![PathBuf::from("~/src/foo"), PathBuf::from("docs")]
-        );
-        assert_eq!(
-            config.allow.write,
-            vec![PathBuf::from("dist"), PathBuf::from("~/tmp/output")]
-        );
+        assert!(!invocation.forward_ssh_auth_sock);
+        assert!(profile_text_contains(&invocation.profile, "(deny default)"));
+        assert!(profile_text_contains(
+            &invocation.profile,
+            "(subpath project-dir)"
+        ));
     }
 
     #[test]
-    fn config_path_candidates_support_yaml_and_yml_names() {
-        let actual = config_path_candidates(
-            Path::new("/Users/alice/.config/seatbelt"),
-            Path::new("acme"),
+    fn ssh_capability_enables_optional_socket_forwarding() {
+        let temp = temp_dir();
+        let home = temp.path();
+        let project = home.join("project");
+        create_dir_all(&project);
+        write_file(project.join("sb.yaml"), "capabilities: [ssh]\n");
+
+        let invocation = must(load_invocation_config(
+            home,
+            &project,
+            PolicyArgs::default(),
+        ));
+
+        assert!(invocation.forward_ssh_auth_sock);
+        assert!(invocation.allow_env.is_empty());
+    }
+
+    #[test]
+    fn yaml_paths_resolve_at_the_project_root() {
+        let temp = temp_dir();
+        let home = temp.path().join("home");
+        let project = home.join("project");
+        create_dir_all(&project.join("docs"));
+        create_dir_all(&home.join("shared"));
+        write_file(
+            project.join("sb.yaml"),
+            "allow:\n  read: [docs]\n  write: [../shared]\n",
         );
 
-        assert_eq!(
-            actual,
-            vec![
-                PathBuf::from("/Users/alice/.config/seatbelt/acme.yaml"),
-                PathBuf::from("/Users/alice/.config/seatbelt/acme.yml"),
-            ]
+        let invocation = must(load_invocation_config(
+            &home,
+            &project,
+            PolicyArgs::default(),
+        ));
+
+        let docs = canonicalized(project.join("docs"), "resolve docs");
+        let shared = canonicalized(home.join("shared"), "resolve shared");
+        assert!(matches!(invocation.allow_read_paths.as_slice(), [path] if path.path() == &docs));
+        assert!(
+            matches!(invocation.allow_write_paths.as_slice(), [path] if path.path() == &shared)
         );
     }
 
@@ -244,17 +252,13 @@ allow:
     fn load_invocation_config_combines_config_and_cli_allow_read_paths() {
         let temp = temp_dir();
         let home = temp.path().join("home");
-        let profile_dir = home.join(PROFILES_SUFFIX);
+        let project = home.join("project");
         let config_read_dir = home.join("src/pi");
         let cli_read_file = temp.path().join("obscura.json");
-        create_dir_all(&profile_dir);
+        create_dir_all(&project);
         create_dir_all(&config_read_dir);
         write_file(&cli_read_file, "{}\n");
-        write_file(profile_dir.join("base.sb"), "; base profile\n");
-        write_file(
-            home.join(CONFIGS_SUFFIX).join("pi.yaml"),
-            "profiles:\n  - base.sb\nallow:\n  read:\n    - ~/src/pi\n",
-        );
+        write_file(project.join("sb.yaml"), "allow:\n  read:\n    - ~/src/pi\n");
 
         let expected_config_read_dir = canonicalized(
             config_read_dir,
@@ -267,11 +271,11 @@ allow:
 
         let invocation = must(load_invocation_config(
             &home,
-            Some(PathBuf::from("pi")),
-            None,
-            vec![],
-            vec![cli_read_file],
-            vec![],
+            &project,
+            PolicyArgs {
+                allow_read: vec![cli_read_file],
+                ..PolicyArgs::default()
+            },
         ));
 
         assert_eq!(invocation.allow_env, Vec::<EnvName>::new());
@@ -305,17 +309,13 @@ allow:
     fn load_invocation_config_combines_config_and_cli_allow_write_paths() {
         let temp = temp_dir();
         let home = temp.path().join("home");
-        let profile_dir = home.join(PROFILES_SUFFIX);
+        let project = home.join("project");
         let config_write_dir = home.join("dist");
         let cli_write_file = temp.path().join("output.log");
-        create_dir_all(&profile_dir);
+        create_dir_all(&project);
         create_dir_all(&config_write_dir);
         write_file(&cli_write_file, "existing\n");
-        write_file(profile_dir.join("base.sb"), "; base profile\n");
-        write_file(
-            home.join(CONFIGS_SUFFIX).join("build.yaml"),
-            "profiles:\n  - base.sb\nallow:\n  write:\n    - ~/dist\n",
-        );
+        write_file(project.join("sb.yaml"), "allow:\n  write:\n    - ~/dist\n");
 
         let expected_config_write_dir = canonicalized(
             config_write_dir,
@@ -328,11 +328,11 @@ allow:
 
         let invocation = must(load_invocation_config(
             &home,
-            Some(PathBuf::from("build")),
-            None,
-            vec![],
-            vec![],
-            vec![cli_write_file],
+            &project,
+            PolicyArgs {
+                allow_write: vec![cli_write_file],
+                ..PolicyArgs::default()
+            },
         ));
 
         assert_eq!(invocation.allow_env, Vec::<EnvName>::new());
@@ -381,11 +381,12 @@ allow:
 
         let invocation = must(load_invocation_config(
             &home,
-            None,
-            Some(raw_profile),
-            vec![env_name("TOKEN")],
-            vec![],
-            vec![],
+            &home,
+            PolicyArgs {
+                profile: Some(raw_profile),
+                allow_env: vec![env_name("TOKEN")],
+                ..PolicyArgs::default()
+            },
         ));
 
         assert_eq!(invocation.allow_env, vec![env_name("TOKEN")]);
@@ -399,16 +400,13 @@ allow:
     fn combines_config_and_cli_environment_and_path_permissions() {
         let temp = temp_dir();
         let home = temp.path().join("home");
-        let profile_dir = home.join(PROFILES_SUFFIX);
         let config_read_dir = home.join("docs");
         let cli_write_file = temp.path().join("output.log");
-        create_dir_all(&profile_dir);
         create_dir_all(&config_read_dir);
         write_file(&cli_write_file, "existing\n");
-        write_file(profile_dir.join("base.sb"), "; base profile\n");
         write_file(
-            home.join(CONFIGS_SUFFIX).join("pi.yaml"),
-            "profiles:\n  - base.sb\nallow:\n  env:\n    - TOKEN\n  read:\n    - ~/docs\n",
+            home.join("pi.yaml"),
+            "capabilities: [pi]\nallow:\n  env:\n    - TOKEN\n  read:\n    - ~/docs\n",
         );
 
         let expected_read_dir = canonicalized(
@@ -422,11 +420,13 @@ allow:
 
         let invocation = must(load_invocation_config(
             &home,
-            Some(PathBuf::from("pi")),
-            None,
-            vec![env_name("CLI_TOKEN")],
-            vec![],
-            vec![cli_write_file],
+            &home,
+            PolicyArgs {
+                config: Some(home.join("pi.yaml")),
+                allow_env: vec![env_name("CLI_TOKEN")],
+                allow_write: vec![cli_write_file],
+                ..PolicyArgs::default()
+            },
         ));
 
         assert_eq!(

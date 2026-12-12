@@ -14,6 +14,7 @@ const SANDBOX_EXEC_PATH: &str = "/usr/bin/sandbox-exec";
 
 pub(crate) struct SandboxContext {
     pub(crate) profile: SandboxProfile,
+    pub(crate) forward_ssh_auth_sock: bool,
     pub(crate) resolved_users_dir: CanonicalPathBuf,
     pub(crate) resolved_home: CanonicalPathBuf,
     pub(crate) project_dir: CanonicalPathBuf,
@@ -86,7 +87,13 @@ pub(crate) fn build_final_command(
         env_pair_path("TMPDIR", &sandbox_context.resolved_tmpdir),
     ]);
 
-    append_if_set(&mut final_command, env_source, "SSH_AUTH_SOCK");
+    if sandbox_context.forward_ssh_auth_sock
+        && !allow_env
+            .iter()
+            .any(|name| name.as_str() == "SSH_AUTH_SOCK")
+    {
+        append_if_set(&mut final_command, env_source, "SSH_AUTH_SOCK");
+    }
     append_if_set(&mut final_command, env_source, "EDITOR");
     append_if_set(&mut final_command, env_source, "VISUAL");
     append_if_set(&mut final_command, env_source, "XDG_CONFIG_HOME");
@@ -166,6 +173,7 @@ mod tests {
     fn sandbox_context(profile: SandboxProfile) -> SandboxContext {
         SandboxContext {
             profile,
+            forward_ssh_auth_sock: true,
             resolved_users_dir: canonical_path("/Users"),
             resolved_home: canonical_path("/Users/alice"),
             project_dir: canonical_path("/Users/alice/project"),
@@ -235,6 +243,25 @@ mod tests {
                 os("hello world"),
             ]
         );
+    }
+
+    #[test]
+    fn omits_ssh_socket_when_forwarding_is_disabled() {
+        let env_source = TestEnv::new(BTreeMap::from([(
+            "SSH_AUTH_SOCK".to_owned(),
+            os("/tmp/ssh.sock"),
+        )]));
+        let mut context = sandbox_context(file_profile());
+        context.forward_ssh_auth_sock = false;
+
+        let command = must(build_final_command(
+            &context,
+            &env_source,
+            &[],
+            &[os("true")],
+        ));
+
+        assert!(!command.contains(&os("SSH_AUTH_SOCK=/tmp/ssh.sock")));
     }
 
     #[test]

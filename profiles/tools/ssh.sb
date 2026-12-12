@@ -9,11 +9,8 @@
 ; verification, but the rest of ~/.ssh (private keys, etc.) stays unreadable and
 ; unwritable unless another later profile deliberately changes that policy.
 ;
-; Note: SSH agent access works without any SBPL: the wrapper passes
-; SSH_AUTH_SOCK, which commonly resolves to a launchd listener such as
-; /private/var/run/com.apple.launchd.<id>/Listeners. Since base.sb allows
-; network*, Unix-domain socket connects are allowed. Test it with:
-; `seatbelt run ssh-add -L`
+; The ssh capability also forwards SSH_AUTH_SOCK if set. The socket
+; connection itself is covered by the network* rule in base.sb.
 ;
 ; Note: macOS configs may include /etc/ssh/ssh_config.d/*; if those includes are
 ; expected to work, this profile may need to allow them
