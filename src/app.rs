@@ -10,7 +10,7 @@ use eyre::{Context, Result, bail, eyre};
 use crate::{
     allow_paths::{AllowAccess, is_overly_broad_directory, project_dir_redundancy_warnings},
     cli,
-    config::{InvocationConfig, load_invocation_config, load_profile},
+    config::{InvocationConfig, load_invocation_config},
     paths::CanonicalPathBuf,
     profile::print_profile,
     sandbox_exec::{ProcessEnv, SandboxContext, build_final_command, exec_command},
@@ -20,32 +20,25 @@ use crate::{
 const REQUIRED_TMPDIR_PREFIX: &str = "/private/var/folders";
 
 pub(crate) fn run_cli(cli: cli::Cli) -> Result<()> {
+    if matches!(cli.command, cli::Command::PrintProfile) && !cli.allow_env.is_empty() {
+        bail!("--allow-env cannot be used with print-profile");
+    }
+
+    let home = required_env_path("HOME")?;
+    let invocation = load_invocation_config(
+        &home,
+        cli.config,
+        cli.profile,
+        cli.allow_env,
+        cli.allow_read,
+        cli.allow_write,
+    )?;
+
     match cli.command {
         cli::Command::PrintProfile => {
-            if !cli.allow_env.is_empty() {
-                bail!("--allow-env cannot be used with print-profile");
-            }
-
-            let home = required_env_path("HOME")?;
-            let profile = load_profile(
-                &home,
-                cli.config,
-                cli.profile,
-                cli.allow_read,
-                cli.allow_write,
-            )?;
-            print_profile(&profile).wrap_err("print-profile command failed")
+            print_profile(&invocation.profile).wrap_err("print-profile command failed")
         }
         cli::Command::Run(run_args) => {
-            let home = required_env_path("HOME")?;
-            let invocation = load_invocation_config(
-                &home,
-                cli.config,
-                cli.profile,
-                cli.allow_env,
-                cli.allow_read,
-                cli.allow_write,
-            )?;
             run(invocation, run_args.dry_run, &run_args.command).wrap_err("run command failed")
         }
     }

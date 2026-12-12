@@ -47,37 +47,9 @@ pub(crate) struct InvocationConfig {
     pub(crate) allow_write_paths: Vec<ResolvedAllowPath>,
 }
 
-enum ConfigSource {
-    Profile(CanonicalPathBuf),
-    Config(SeatbeltConfig),
-}
-
-pub(crate) fn load_profile(
-    home: &Path,
-    config_arg: Option<PathBuf>,
-    profile_arg: Option<PathBuf>,
-    cli_allow_read: Vec<PathBuf>,
-    cli_allow_write: Vec<PathBuf>,
-) -> Result<SandboxProfile> {
-    match load_config_source(home, config_arg, profile_arg)? {
-        ConfigSource::Profile(profile) => {
-            let allow_read_paths = resolve_allow_paths(home, &cli_allow_read, AllowAccess::Read)?;
-            let allow_write_paths =
-                resolve_allow_paths(home, &cli_allow_write, AllowAccess::Write)?;
-            build_raw_profile(profile, &allow_read_paths, &allow_write_paths)
-        }
-        ConfigSource::Config(SeatbeltConfig { profiles, allow }) => {
-            let allow_read_paths =
-                merge_and_resolve_allow_paths(home, allow.read, cli_allow_read, AllowAccess::Read)?;
-            let allow_write_paths = merge_and_resolve_allow_paths(
-                home,
-                allow.write,
-                cli_allow_write,
-                AllowAccess::Write,
-            )?;
-            build_config_profile(home, &profiles, &allow_read_paths, &allow_write_paths)
-        }
-    }
+enum ProfileSource {
+    Raw(CanonicalPathBuf),
+    Fragments(Vec<PathBuf>),
 }
 
 pub(crate) fn load_invocation_config(
@@ -88,52 +60,38 @@ pub(crate) fn load_invocation_config(
     cli_allow_read: Vec<PathBuf>,
     cli_allow_write: Vec<PathBuf>,
 ) -> Result<InvocationConfig> {
-    match load_config_source(home, config_arg, profile_arg)? {
-        ConfigSource::Profile(profile) => {
-            let allow_read_paths = resolve_allow_paths(home, &cli_allow_read, AllowAccess::Read)?;
-            let allow_write_paths =
-                resolve_allow_paths(home, &cli_allow_write, AllowAccess::Write)?;
-            let profile = build_raw_profile(profile, &allow_read_paths, &allow_write_paths)?;
-            Ok(InvocationConfig {
-                allow_env: cli_allow_env,
-                profile,
-                allow_read_paths,
-                allow_write_paths,
-            })
-        }
-        ConfigSource::Config(SeatbeltConfig { profiles, allow }) => {
-            let mut allow_env = allow.env;
-            allow_env.extend(cli_allow_env);
+    let (source, mut allow) = load_config_source(home, config_arg, profile_arg)?;
+    allow.env.extend(cli_allow_env);
+    allow.read.extend(cli_allow_read);
+    allow.write.extend(cli_allow_write);
 
-            let allow_read_paths =
-                merge_and_resolve_allow_paths(home, allow.read, cli_allow_read, AllowAccess::Read)?;
-            let allow_write_paths = merge_and_resolve_allow_paths(
-                home,
-                allow.write,
-                cli_allow_write,
-                AllowAccess::Write,
-            )?;
-            let profile =
-                build_config_profile(home, &profiles, &allow_read_paths, &allow_write_paths)?;
-
-            Ok(InvocationConfig {
-                allow_env,
-                profile,
-                allow_read_paths,
-                allow_write_paths,
-            })
+    let allow_read_paths = resolve_allow_paths(home, &allow.read, AllowAccess::Read)?;
+    let allow_write_paths = resolve_allow_paths(home, &allow.write, AllowAccess::Write)?;
+    let profile = match source {
+        ProfileSource::Raw(profile) => {
+            build_raw_profile(profile, &allow_read_paths, &allow_write_paths)?
         }
-    }
+        ProfileSource::Fragments(profiles) => {
+            build_config_profile(home, &profiles, &allow_read_paths, &allow_write_paths)?
+        }
+    };
+
+    Ok(InvocationConfig {
+        allow_env: allow.env,
+        profile,
+        allow_read_paths,
+        allow_write_paths,
+    })
 }
 
 fn load_config_source(
     home: &Path,
     config_arg: Option<PathBuf>,
     profile_arg: Option<PathBuf>,
-) -> Result<ConfigSource> {
+) -> Result<(ProfileSource, AllowConfig)> {
     if let Some(profile) = profile_arg {
         let profile = CanonicalPathBuf::existing_file(&profile, "sandbox profile not found")?;
-        return Ok(ConfigSource::Profile(profile));
+        return Ok((ProfileSource::Raw(profile), AllowConfig::default()));
     }
 
     let config_path = match config_arg {
@@ -143,18 +101,8 @@ fn load_config_source(
             "default config file not found",
         )?,
     };
-    let seatbelt_config = read_seatbelt_config(&config_path)?;
-    Ok(ConfigSource::Config(seatbelt_config))
-}
-
-fn merge_and_resolve_allow_paths(
-    home: &Path,
-    mut config_paths: Vec<PathBuf>,
-    cli_paths: Vec<PathBuf>,
-    access: AllowAccess,
-) -> Result<Vec<ResolvedAllowPath>> {
-    config_paths.extend(cli_paths);
-    resolve_allow_paths(home, &config_paths, access)
+    let SeatbeltConfig { profiles, allow } = read_seatbelt_config(&config_path)?;
+    Ok((ProfileSource::Fragments(profiles), allow))
 }
 
 fn build_raw_profile(
@@ -423,7 +371,7 @@ allow:
     }
 
     #[test]
-    fn load_profile_returns_raw_file_without_allow_paths() {
+    fn raw_profile_stays_a_file_without_allow_paths() {
         let temp = temp_dir();
         let home = temp.path().join("home");
         let raw_profile = temp.path().join("raw.sb");
@@ -431,16 +379,24 @@ allow:
         write_file(&raw_profile, "(version 1)\n");
         let expected = canonicalized(&raw_profile, "failed to resolve expected raw profile");
 
-        let profile = must(load_profile(&home, None, Some(raw_profile), vec![], vec![]));
+        let invocation = must(load_invocation_config(
+            &home,
+            None,
+            Some(raw_profile),
+            vec![env_name("TOKEN")],
+            vec![],
+            vec![],
+        ));
 
+        assert_eq!(invocation.allow_env, vec![env_name("TOKEN")]);
         assert!(matches!(
-            profile,
+            invocation.profile,
             SandboxProfile::File(actual) if actual == expected
         ));
     }
 
     #[test]
-    fn load_profile_composes_config_with_allow_paths() {
+    fn combines_config_and_cli_environment_and_path_permissions() {
         let temp = temp_dir();
         let home = temp.path().join("home");
         let profile_dir = home.join(PROFILES_SUFFIX);
@@ -455,28 +411,34 @@ allow:
             "profiles:\n  - base.sb\nallow:\n  env:\n    - TOKEN\n  read:\n    - ~/docs\n",
         );
 
-        let profile = must(load_profile(
-            &home,
-            Some(PathBuf::from("pi")),
-            None,
-            vec![],
-            vec![cli_write_file.clone()],
-        ));
         let expected_read_dir = canonicalized(
             config_read_dir,
             "failed to resolve expected allow-read directory",
         );
         let expected_write_file = canonicalized(
-            cli_write_file,
+            &cli_write_file,
             "failed to resolve expected allow-write file",
         );
 
+        let invocation = must(load_invocation_config(
+            &home,
+            Some(PathBuf::from("pi")),
+            None,
+            vec![env_name("CLI_TOKEN")],
+            vec![],
+            vec![cli_write_file],
+        ));
+
+        assert_eq!(
+            invocation.allow_env,
+            vec![env_name("TOKEN"), env_name("CLI_TOKEN")]
+        );
         assert!(profile_text_contains(
-            &profile,
+            &invocation.profile,
             &format!("(subpath \"{}\")", expected_read_dir.display())
         ));
         assert!(profile_text_contains(
-            &profile,
+            &invocation.profile,
             &format!("(literal \"{}\")", expected_write_file.display())
         ));
     }
