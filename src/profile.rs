@@ -15,7 +15,12 @@ pub(crate) enum SandboxProfile {
     Text(String),
 }
 
-pub(crate) fn compose_profile(profile_root: &Path, profiles: &[PathBuf]) -> Result<String> {
+pub(crate) fn compose_profile(
+    profile_root: &Path,
+    profiles: &[PathBuf],
+    allow_read_paths: &[ResolvedAllowPath],
+    allow_write_paths: &[ResolvedAllowPath],
+) -> Result<String> {
     if profiles.is_empty() {
         bail!("config must contain at least one profile");
     }
@@ -25,7 +30,7 @@ pub(crate) fn compose_profile(profile_root: &Path, profiles: &[PathBuf]) -> Resu
         .map(|profile_fragment| resolve_profile_fragment(profile_root, profile_fragment))
         .collect::<Result<Vec<_>>>()?;
 
-    compose_import_profile(&imports, &[], &[])
+    compose_import_profile(&imports, allow_read_paths, allow_write_paths)
 }
 
 pub(crate) fn compose_import_profile(
@@ -45,7 +50,7 @@ pub(crate) fn compose_import_profile(
     Ok(profile)
 }
 
-pub(crate) fn append_allow_paths(
+fn append_allow_paths(
     profile: &mut String,
     allow_paths: &[ResolvedAllowPath],
     access: AllowAccess,
@@ -193,6 +198,49 @@ mod tests {
         assert_eq!(
             actual,
             "(version 1)\n\n(import \"/profiles/raw.sb\")\n\n; Additional read-only paths from allow.read/--allow-read\n(allow file-read*\n    (literal \"/Users/alice/quoted\\\"file\")\n)\n"
+        );
+    }
+
+    #[test]
+    fn compose_profile_rejects_empty_profiles() {
+        let result = compose_profile(Path::new("/profiles"), &[], &[], &[]);
+
+        assert_eq!(
+            result.err().map(|error| error.to_string()),
+            Some("config must contain at least one profile".to_owned())
+        );
+    }
+
+    #[test]
+    fn compose_profile_resolves_fragments_and_appends_allow_paths() {
+        let temp = temp_dir();
+        let profile_root = temp.path().join("profiles");
+        let base = profile_root.join("base.sb");
+        let agent = profile_root.join("agents/pi.sb");
+        create_dir_all(&profile_root.join("agents"));
+        write_file(&base, "; base\n");
+        write_file(&agent, "; pi\n");
+        let expected_base = canonicalized(&base, "failed to resolve expected base profile");
+        let expected_agent = canonicalized(&agent, "failed to resolve expected agent profile");
+
+        let actual = must(compose_profile(
+            &profile_root,
+            &[PathBuf::from("base.sb"), PathBuf::from("agents/pi.sb")],
+            &[ResolvedAllowPath::File(canonical_path(
+                "/Users/alice/.zshrc",
+            ))],
+            &[ResolvedAllowPath::Directory(canonical_path(
+                "/Users/alice/dist",
+            ))],
+        ));
+
+        assert_eq!(
+            actual,
+            format!(
+                "(version 1)\n\n(import \"{}\")\n(import \"{}\")\n\n; Additional read-only paths from allow.read/--allow-read\n(allow file-read*\n    (literal \"/Users/alice/.zshrc\")\n)\n\n; Additional read/write paths from allow.write/--allow-write\n(allow file-read* file-write*\n    (literal \"/Users/alice/dist\")\n    (subpath \"/Users/alice/dist\")\n)\n",
+                expected_base.display(),
+                expected_agent.display(),
+            )
         );
     }
 }

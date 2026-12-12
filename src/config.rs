@@ -10,7 +10,7 @@ use crate::{
     allow_paths::{AllowAccess, ResolvedAllowPath, resolve_allow_paths},
     env_name::EnvName,
     paths::CanonicalPathBuf,
-    profile::{SandboxProfile, append_allow_paths, compose_import_profile, compose_profile},
+    profile::{SandboxProfile, compose_import_profile, compose_profile},
 };
 
 const DEFAULT_CONFIG_SUFFIX: &str = ".config/seatbelt/default.yaml";
@@ -180,10 +180,12 @@ fn build_config_profile(
     allow_write_paths: &[ResolvedAllowPath],
 ) -> Result<SandboxProfile> {
     let profile_root = home.join(PROFILES_SUFFIX);
-    let mut profile_text = compose_profile(&profile_root, profiles)?;
-    append_allow_paths(&mut profile_text, allow_read_paths, AllowAccess::Read)?;
-    append_allow_paths(&mut profile_text, allow_write_paths, AllowAccess::Write)?;
-    Ok(SandboxProfile::Text(profile_text))
+    Ok(SandboxProfile::Text(compose_profile(
+        &profile_root,
+        profiles,
+        allow_read_paths,
+        allow_write_paths,
+    )?))
 }
 
 fn resolve_config_path(home: &Path, config_arg: &Path) -> Result<CanonicalPathBuf> {
