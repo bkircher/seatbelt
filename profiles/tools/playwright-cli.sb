@@ -1,12 +1,23 @@
 ; tools/playwright-cli.sb
 ;
-; playwright-cli driving Google Chrome. Chrome should use Playwright's
-; temporary --user-data-dir under $TMPDIR; do not allow the real Chrome
-; profile, cookies, history, or login data.
+; playwright-cli driving Google Chrome. For `open`, Chrome should use
+; Playwright's temporary --user-data-dir under $TMPDIR; do not allow the
+; real Chrome profile's files (cookies, history, login data).
+;
+; Exception: `attach --cdp=chrome` reads DevToolsActivePort from the real
+; profile (see below). That file alone is not profile data, but connecting
+; with it gives playwright-cli CDP control of that running Chrome
+; instance -- all its tabs and logged-in sessions -- even though the
+; profile files themselves stay unreadable. Only enable this when that
+; trade-off is intended.
 
 (define chrome-app "/Applications/Google Chrome.app")
+(define chrome-user-data-dir
+    (string-append home-dir "/Library/Application Support/Google/Chrome"))
 (define chrome-crashpad-dir
-    (string-append home-dir "/Library/Application Support/Google/Chrome/Crashpad"))
+    (string-append chrome-user-data-dir "/Crashpad"))
+(define chrome-devtools-active-port-file
+    (string-append chrome-user-data-dir "/DevToolsActivePort"))
 (define playwright-cache-dir
     (string-append home-dir "/Library/Caches/ms-playwright"))
 
@@ -15,6 +26,23 @@
 (allow file-read*
     (literal chrome-app)
     (subpath chrome-app))
+
+; `attach --cdp=chrome` (`remote-debugging://chrome`): playwright-core
+; reads this one file to learn the running Chrome instance's loopback
+; debugging port and WebSocket path, then connects to
+; ws://localhost:<port><path>. In the default profile, Chrome writes the
+; file when the user enables "Allow remote debugging for this browser
+; instance" at chrome://inspect/#remote-debugging in that instance.
+; Launch flags are not an alternative for the default profile: since
+; Chrome 136, --remote-debugging-port and --remote-debugging-pipe are
+; ignored for the default user-data-dir.
+;
+; No network rule is needed here: base.sb already allows network*,
+; which includes loopback. No other file in chrome-user-data-dir is
+; allowed. Playwright's profile listing (Local State, Preferences,
+; readdir) is not granted; those reads fail soft in playwright-cli.
+(allow file-read-data
+    (literal chrome-devtools-active-port-file))
 
 ; Observed denial: system Google Chrome touches its Crashpad database even when
 ; Playwright launches it with a temporary profile. Crashpad uses extended
@@ -29,9 +57,10 @@
     (subpath playwright-cache-dir))
 
 ; Let system Google Chrome use the macOS GUI/session services it probes when
-; launched headed by Playwright. Keep the real Chrome profile, cookies, history,
-; and login data unavailable; Playwright should still use a temporary profile
-; under $TMPDIR.
+; launched headed by Playwright. At the file level the real Chrome profile,
+; cookies, history, and login data stay unavailable (DevToolsActivePort
+; above is the sole exception); for `open`, Playwright should still use a
+; temporary profile under $TMPDIR.
 (allow mach-lookup
     ; GUI/windowing.
     (global-name "com.apple.windowserver.active")
